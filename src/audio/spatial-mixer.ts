@@ -1,0 +1,346 @@
+import { Biquad, DelayLine, smoothing } from './dsp'
+import { FdnReverb } from './fdn-reverb'
+import { StereoTruePeak } from './true-peak'
+import { Loudness } from './loudness'
+import { CONTROL_SIZE, INACTIVE, Master, MIC, REPORT_ENDED, REPORT_TRUE_PEAK_L, REPORT_TRUE_PEAK_R, STEM, TAP_COUNT, Tap, Voice, VOICE_METER_OFFSET, VOICE_PEAK_OFFSET, VOICE_STRIDE, distanceGain } from './parameters'
+import { Synthesizer } from './synthesizers'
+import { MAX_EMITTERS } from '../studio/project'
+
+export interface Clip {
+  slot: number
+  pcm: Float32Array
+  sampleRate: number
+}
+
+type Inputs = readonly (readonly Float32Array[])[]
+
+class SpatialVoice {
+  private readonly source: DelayLine
+  private readonly ear: DelayLine
+  private readonly synth: Synthesizer
+  private readonly air = new Biquad()
+  private readonly shelfL = new Biquad()
+  private readonly shelfR = new Biquad()
+  private readonly pinna = new Biquad()
+  private readonly presence = new Biquad()
+  private readonly tapStates = new Float64Array(TAP_COUNT * 9)
+  private readonly smooth: number
+  private readonly filterSmooth: number
+  private readonly lowBand: number
+  private readonly highBand: number
+  private delay = 0
+  private targetDelay = 0
+  private delayReference = 0
+  private ratio = 1
+  private targetRatio = 1
+  private itd = 0
+  private gain = 0
+  private targetGain = 0
+  private directGain = 0
+  private targetItd = 0
+  private cutoff = 18_000
+  private shelfLDb = 0
+  private shelfRDb = 0
+  private notch = 7_200
+  private notchDb = -7
+  private peak = 3_100
+  kind = INACTIVE
+  clip: Clip | undefined
+  left = 0
+  right = 0
+  wet = 0
+  power = 0
+  peakLevel = 0
+
+  constructor(private readonly rate: number, slot: number, private readonly meters: boolean) {
+    this.source = new DelayLine(rate * 0.5)
+    this.ear = new DelayLine(rate * 0.001)
+    this.synth = new Synthesizer(rate, 0x315fba71 ^ ((slot + 1) * 82597))
+    this.smooth = smoothing(0.015, rate)
+    this.filterSmooth = smoothing(0.035, rate)
+    this.lowBand = smoothing(1 / (2 * Math.PI * 250), rate)
+    this.highBand = smoothing(1 / (2 * Math.PI * 4_000), rate)
+  }
+
+  configure(data: Float32Array, offset: number, frames: number) {
+    const kind = data[offset + Voice.Kind]
+    const fresh = kind !== this.kind
+    if (fresh) this.reset()
+    this.kind = kind
+    if (kind === INACTIVE) return
+    this.targetGain = data[offset + Voice.Gain]
+    this.targetRatio = data[offset + Voice.Ratio]
+    const distanceDelay = data[offset + Voice.Delay] * this.rate
+    if (fresh) this.delayReference = distanceDelay
+    const intensity = data[offset + Voice.Doppler]
+    const scaledDelay = intensity === 1 ? distanceDelay : this.delayReference + intensity * (distanceDelay - this.delayReference)
+    this.targetDelay = Math.max(0, Math.min(this.rate * 0.49, scaledDelay))
+    this.targetItd = data[offset + Voice.Itd] * this.rate
+    const targetGain = distanceGain(data[offset + Voice.Delay] * 343)
+    const slew = fresh ? 1 : 1 - (1 - this.filterSmooth) ** frames
+    this.directGain += slew * (targetGain - this.directGain)
+    this.cutoff += slew * (data[offset + Voice.Air] - this.cutoff)
+    this.shelfLDb += slew * (data[offset + Voice.ShelfL] - this.shelfLDb)
+    this.shelfRDb += slew * (data[offset + Voice.ShelfR] - this.shelfRDb)
+    this.notch += slew * (data[offset + Voice.Notch] - this.notch)
+    this.notchDb += slew * (data[offset + Voice.NotchDb] - this.notchDb)
+    this.peak += slew * (data[offset + Voice.Peak] - this.peak)
+    this.air.tune('lowpass', this.rate, this.cutoff, Math.SQRT1_2)
+    this.shelfL.tune('highshelf', this.rate, 1500, Math.SQRT1_2, this.shelfLDb)
+    this.shelfR.tune('highshelf', this.rate, 1500, Math.SQRT1_2, this.shelfRDb)
+    this.pinna.tune('peak', this.rate, this.notch, 3.5, this.notchDb)
+    this.presence.tune('peak', this.rate, this.peak, 1.1, 2.5)
+    if (fresh) this.delay = this.targetDelay
+
+    for (let j = 0; j < TAP_COUNT; j++) {
+      const k = offset + Voice.Size + Tap.Size * j
+      const i = j * 9
+      const taps = this.tapStates
+      const delay = Math.min(this.rate * 0.49, data[k + Tap.Delay] * this.rate)
+      const air = smoothing(1 / (2 * Math.PI * Math.max(100, Math.min(this.rate * 0.44, data[k + Tap.Air]))), this.rate)
+      taps[i] += slew * (delay - taps[i])
+      taps[i + 1] += slew * (data[k + Tap.GainL] - taps[i + 1])
+      taps[i + 2] += slew * (data[k + Tap.GainR] - taps[i + 2])
+      taps[i + 3] += slew * (air - taps[i + 3])
+      taps[i + 4] += slew * (data[k + Tap.Low] - taps[i + 4])
+      taps[i + 5] += slew * (data[k + Tap.High] - taps[i + 5])
+    }
+  }
+
+  private readClip(seconds: number, loopSeconds: number) {
+    const clip = this.clip
+    if (!clip) return 0
+    const frame = seconds * clip.sampleRate
+    const index = Math.floor(frame)
+    const samples = clip.pcm
+    if (index >= samples.length) return 0
+    const fadeFrames = clip.sampleRate * 0.008
+    const fade = Math.min(1, frame / fadeFrames, (Math.min(samples.length, loopSeconds * clip.sampleRate) - frame) / fadeFrames)
+    return Math.max(0, fade) * (samples[index] + (frame - index) * ((samples[index + 1] ?? 0) - samples[index]))
+  }
+
+  tick(playing: boolean, beat: number, seconds: number, loopSeconds: number, mic: number) {
+    this.left = this.right = this.wet = 0
+    if (this.kind === INACTIVE) return
+    let sample = 0
+    let spread = 0
+    if (playing) {
+      if (this.kind === STEM) sample = this.readClip(seconds, loopSeconds)
+      else if (this.kind === MIC) sample = Number.isFinite(mic) ? mic : 0
+      else {
+        sample = this.synth.tick(this.kind, beat)
+        spread = this.synth.spread
+      }
+    }
+    this.gain += this.smooth * (this.targetGain - this.gain)
+    if (this.gain < 1e-6 && this.targetGain === 0) {
+      this.source.reset()
+      this.ear.reset()
+      this.power *= 0.999
+      return
+    }
+    this.source.write(sample * this.gain)
+    this.ratio += this.smooth * (this.targetRatio - this.ratio)
+    // Moving the read head by 1-ratio changes pitch. A slow bounded servo follows geometric path length.
+    const correction = 0.0012 * (this.targetDelay - this.delay)
+    const velocity = Math.max(-1, Math.min(0.5, 1 - this.ratio + correction))
+    this.delay = Math.max(0, Math.min(this.rate * 0.49, this.delay + velocity))
+    const direct = this.source.read(this.delay) * this.directGain
+    this.ear.write(this.presence.tick(this.pinna.tick(this.air.tick(direct))))
+    this.itd += this.smooth * (this.targetItd - this.itd)
+    let left = this.shelfL.tick(this.ear.read(Math.max(0, this.itd)))
+    let right = this.shelfR.tick(this.ear.read(Math.max(0, -this.itd)))
+    const width = spread * this.gain * this.directGain * 0.075
+    left += width
+    right -= width
+
+    const taps = this.tapStates
+    for (let i = 0; i < taps.length; i += 9) {
+      const echo = this.source.read(taps[i])
+      const low = taps[i + 6] + this.lowBand * (echo - taps[i + 6])
+      const highBase = taps[i + 7] + this.highBand * (echo - taps[i + 7])
+      const shaped = echo + taps[i + 4] * low + taps[i + 5] * (echo - highBase)
+      const air = taps[i + 8] + taps[i + 3] * (shaped - taps[i + 8])
+      taps[i + 6] = low
+      taps[i + 7] = highBase
+      taps[i + 8] = air
+      left += air * taps[i + 1]
+      right += air * taps[i + 2]
+    }
+    this.left = left
+    this.right = right
+    this.wet = sample * this.gain * (0.25 + 0.2 * this.directGain)
+    if (this.meters) {
+      this.power += 0.001 * (0.5 * (left * left + right * right) - this.power)
+      this.peakLevel = Math.max(this.peakLevel, Math.abs(left), Math.abs(right))
+    }
+  }
+
+  reset() {
+    this.source.reset()
+    this.ear.reset()
+    this.synth.reset()
+    this.air.reset()
+    this.pinna.reset()
+    this.presence.reset()
+    this.shelfL.reset()
+    this.shelfR.reset()
+    this.tapStates.fill(0)
+    this.left = this.right = this.wet = this.power = this.peakLevel = this.gain = this.itd = 0
+    this.ratio = 1
+  }
+}
+
+export class SpatialMixer {
+  private readonly voices: SpatialVoice[]
+  private readonly active: SpatialVoice[] = []
+  private readonly slots = new Int32Array(MAX_EMITTERS)
+  private readonly reverb: FdnReverb
+  private readonly loudness: Loudness | undefined
+  private readonly truePeak: StereoTruePeak | undefined
+  private readonly fadeCoefficient: number
+  private bpmStep = 0
+  private bpm = 110
+  private loopBeats = 32
+  private loopSeconds = 0
+  private loop = true
+  private finishBeat = Infinity
+  private playing = false
+  private epoch = -1
+  private masterGain = 0
+  private wet = 0
+  private targetWet = 0
+  private count = 0
+  beat = 0
+
+  constructor(private readonly rate: number, meters: boolean) {
+    this.voices = Array.from({ length: MAX_EMITTERS }, (_, i) => new SpatialVoice(rate, i, meters))
+    this.active = this.voices.slice()
+    this.reverb = new FdnReverb(rate)
+    this.loudness = meters ? new Loudness(rate) : undefined
+    this.truePeak = meters ? new StereoTruePeak() : undefined
+    this.fadeCoefficient = smoothing(0.012, rate)
+  }
+
+  install(clip: Clip) { this.voices[clip.slot].clip = clip }
+  clear(slot: number) {
+    const voice = this.voices[slot]
+    voice.clip = undefined
+    voice.kind = INACTIVE
+    voice.reset()
+  }
+
+  configure(data: Float32Array, offset: number, frames: number) {
+    const reset = data[offset + Master.Epoch] !== this.epoch
+    if (reset) {
+      this.epoch = data[offset + Master.Epoch]
+      this.beat = data[offset + Master.StartBeat]
+      this.masterGain = 0
+      this.reverb.reset()
+      this.loudness?.reset()
+      this.truePeak?.reset()
+      for (let i = 0; i < this.voices.length; i++) {
+        this.voices[i].reset()
+        this.voices[i].kind = INACTIVE
+      }
+    }
+    this.playing = data[offset + Master.Playing] === 1
+    this.bpm = data[offset + Master.Bpm]
+    this.bpmStep = this.bpm / (60 * this.rate)
+    const length = data[offset + Master.Beats]
+    const loop = data[offset + Master.Loop] === 1
+    if (reset || loop !== this.loop || length !== this.loopBeats) {
+      this.finishBeat = loop ? Infinity : (Math.floor(this.beat / length) + 1) * length
+    }
+    this.loop = loop
+    this.loopBeats = length
+    this.loopSeconds = this.loopBeats * 60 / this.bpm
+    this.targetWet = data[offset + Master.Wet]
+    this.reverb.configure(data[offset + Master.Scale], data[offset + Master.Low], data[offset + Master.High])
+    this.count = 0
+    for (let i = 0; i < this.voices.length; i++) {
+      const voice = this.voices[i]
+      voice.configure(data, offset + Master.Size + i * VOICE_STRIDE, frames)
+      if (voice.kind !== INACTIVE) {
+        this.slots[this.count] = i
+        this.active[this.count++] = voice
+      }
+    }
+  }
+
+  render(inputs: Inputs, left: Float32Array, right: Float32Array, contentFrames = left.length, includeTail = false) {
+    for (let frame = 0; frame < left.length; frame++) {
+      const playing = this.playing && this.beat < this.finishBeat && frame < contentFrames
+      if (this.masterGain < 1e-6 && !playing && !includeTail) {
+        left[frame] = right[frame] = 0
+        continue
+      }
+      let l = 0
+      let r = 0
+      let wet = 0
+      const loopBeat = this.beat % this.loopBeats
+      const seconds = loopBeat * (60 / this.bpm)
+      for (let i = 0; i < this.count; i++) {
+        const voice = this.active[i]
+        const mic = voice.kind === MIC ? inputs[this.slots[i]]?.[0]?.[frame] ?? 0 : 0
+        voice.tick(playing, loopBeat, seconds, this.loopSeconds, mic)
+        l += voice.left
+        r += voice.right
+        wet += voice.wet
+      }
+      if (playing) {
+        this.beat = Math.min(this.finishBeat, this.beat + this.bpmStep)
+      }
+      this.reverb.tick(wet)
+      this.wet += this.fadeCoefficient * (this.targetWet - this.wet)
+      this.masterGain += this.fadeCoefficient * (Number(playing || includeTail) - this.masterGain)
+      l = (l + this.wet * this.reverb.left) * this.masterGain
+      r = (r + this.wet * this.reverb.right) * this.masterGain
+      // A linked, instantaneous soft knee preserves stereo balance at overload.
+      const peak = Math.max(Math.abs(l), Math.abs(r))
+      if (peak > 0.8) {
+        const delta = peak - 0.8
+        const scale = (0.8 + delta / (1 + 5 * delta)) / peak
+        l *= scale
+        r *= scale
+      }
+      left[frame] = l
+      right[frame] = r
+      this.loudness?.tick(l, r)
+      this.truePeak?.tick(l, r)
+    }
+  }
+
+  report(data: Float32Array, time: number, load: number) {
+    data[0] = this.beat
+    data[1] = time
+    data[2] = this.loudness?.momentary ?? -120
+    data[3] = this.loudness?.shortTerm ?? -120
+    data[4] = load
+    data[5] = this.epoch
+    data[REPORT_ENDED] = Number(this.beat >= this.finishBeat)
+    if (this.truePeak) {
+      data[REPORT_TRUE_PEAK_L] = this.truePeak.left.peak
+      data[REPORT_TRUE_PEAK_R] = this.truePeak.right.peak
+      this.truePeak.left.peak = this.truePeak.right.peak = 0
+    }
+    for (let i = 0; i < this.voices.length; i++) {
+      const voice = this.voices[i]
+      data[VOICE_METER_OFFSET + i] = Math.sqrt(voice.power)
+      data[VOICE_PEAK_OFFSET + i] = voice.peakLevel
+      voice.peakLevel = 0
+    }
+  }
+}
+
+export function emptyControl() {
+  const data = new Float32Array(CONTROL_SIZE)
+  data[Master.Bpm] = 110
+  data[Master.Beats] = 32
+  data[Master.Loop] = 1
+  data[Master.Scale] = 1
+  data[Master.Low] = 1
+  data[Master.High] = 0.65
+  for (let i = 0; i < MAX_EMITTERS; i++) data[Master.Size + i * VOICE_STRIDE + Voice.Kind] = INACTIVE
+  return data
+}
