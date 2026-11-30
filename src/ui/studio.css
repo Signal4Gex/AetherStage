@@ -291,3 +291,13 @@ kbd { display: inline-block; padding: 1px 3px; color: #def3f2; border: 1px solid
 .mastering, .rack { background: linear-gradient(110deg, #192126, #101619 75%); }
 .listener-bank { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; }
 .listener-bank button { min-height: 23px; padding-inline: 1px; font: 10px var(--mono); color: #c8d7cd; }
+
+.transport {
+  background: linear-gradient(180deg, #0e13174d, #0a0e14d4),
+    #151b21 url('../assets/transport-metal.webp') center / cover no-repeat;
+}
+
+.viewport[data-camera='persp'] {
+  background: linear-gradient(180deg, #080d1566, #080d15b3),
+    #080d15 url('../assets/acoustic-chamber.webp') center / cover no-repeat;
+}

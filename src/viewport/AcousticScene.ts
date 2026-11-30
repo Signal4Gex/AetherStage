@@ -81,14 +81,14 @@ export class AcousticScene {
   reflectionCount = 0
 
   constructor(private readonly host: HTMLElement, private readonly project: Project, private readonly options: SceneOptions) {
-    this.renderer = new WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
+    this.renderer = new WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'high-performance' })
     const canvas = this.renderer.domElement
     canvas.className = 'viewport-canvas'
     canvas.tabIndex = 0
     canvas.setAttribute('aria-label', '3D acoustic room. Use W, A and D to move the listener, Shift and S to move backward, Q and E for height, arrow keys to turn, and Z and C to roll.')
     host.append(canvas)
 
-    this.scene.background = new Color(0x080d15)
+    host.dataset.camera = this.view
     this.scene.fog = new Fog(0x080d15, 22, 82)
     this.scene.add(this.architecture, this.rays.mesh, this.hits.mesh, this.head)
     this.makeHead()
@@ -142,6 +142,7 @@ export class AcousticScene {
   setView(view: CameraView) {
     if (this.drag) this.finishDrag()
     this.view = view
+    this.host.dataset.camera = view
     this.orbit.enabled = view === 'persp'
     if (this.pov) this.renderer.domElement.focus({ preventScroll: true })
     this.focusZoom = false
