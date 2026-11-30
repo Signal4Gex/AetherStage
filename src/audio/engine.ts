@@ -7,7 +7,7 @@ import { createProcessor, loadProcessor, type FromProcessor, type ToProcessor } 
 
 const emptyVelocity = { x: 0, y: 0, z: 0 }
 
-function waveform(audio: AudioBuffer) {
+export function waveform(audio: AudioBuffer) {
   const samples = Array.from({ length: audio.numberOfChannels }, (_, i) => audio.getChannelData(i))
   let level = new Float32Array(Math.ceil(audio.length / 128))
   for (let i = 0; i < audio.length; i++) {

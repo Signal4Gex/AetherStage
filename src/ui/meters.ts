@@ -30,7 +30,7 @@ export class StereoScope {
     }
     this.centerX = width / 2
     this.centerY = height / 2
-    this.radius = Math.min(width, height) * 0.42
+    this.radius = Math.max(1, Math.min(width, height) / 2 - 19)
     const x = this.centerX
     const y = this.centerY
     const radius = this.radius
@@ -62,15 +62,15 @@ export class StereoScope {
     g.lineTo(x - trace, y + trace)
     g.stroke()
     g.fillStyle = '#9db6bd'
-    g.font = '8px monospace'
+    g.font = '13px system-ui'
     g.textAlign = 'center'
     g.fillText('M +', x, y - radius - 3)
-    g.fillText('M −', x, y + radius + 10)
+    g.fillText('M −', x, y + radius + 14)
     g.fillText('L', x - trace - 5, y - trace - 1)
     g.fillText('R', x + trace + 5, y - trace - 1)
     g.fillText('S−', x - radius - 9, y + 3)
     g.fillText('S+', x + radius + 9, y + 3)
-    g.fillStyle = '#6f938d'
+    g.fillStyle = '#a6c2bb'
     g.fillText('0', x + radius * 0.84, y + radius * 0.61)
     g.fillText('−6', x + radius * 0.47, y + radius * 0.33)
     g.fillText('−12', x + radius * 0.24, y + radius * 0.27)

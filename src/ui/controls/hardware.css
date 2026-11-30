@@ -7,20 +7,20 @@
 .dial-arc { stroke: var(--knob-color); stroke-width: 2.1; filter: drop-shadow(0 0 2px color-mix(in srgb, var(--knob-color), transparent 48%)); }
 .dial-face { fill: #18212c; stroke: #354254; stroke-width: 1; }
 .dial-needle { stroke: #c9d5e3; stroke-width: 1.7; }
-.knob-label { color: #9da9ba; white-space: nowrap; font: 9px var(--mono); letter-spacing: .03em; }
-.knob-value, .knob-entry { height: 16px; width: 100%; min-width: 0; padding: 0 2px; text-align: center; border: 1px solid transparent; border-radius: 2px; background: transparent; font: 10px var(--mono); color: var(--knob-color); overflow: hidden; }
+.knob-label { color: #9da9ba; white-space: nowrap; font: 0.875rem var(--ui); letter-spacing: .03em; }
+.knob-value, .knob-entry { height: 16px; width: 100%; min-width: 0; padding: 0 2px; text-align: center; border: 1px solid transparent; border-radius: 2px; background: transparent; font: 0.9375rem var(--ui); color: var(--knob-color); overflow: hidden; }
 .knob-entry { background: #070c14; border-color: var(--knob-color); }
 .knob-compact { width: auto; grid-template: 11px 13px / 24px auto; column-gap: 2px; }
 .knob-compact .dial { grid-area: 1 / 1 / 3 / 2; width: 23px; height: 23px; }
 .knob-compact .knob-label { grid-area: 1 / 2; }
 .knob-compact .knob-value, .knob-compact .knob-entry { grid-area: 2 / 2; width: 34px; height: 14px; }
 .switch-bank { display: flex; min-width: 0; align-items: stretch; }
-.switch-bank button { position: relative; flex: 1 0 auto; height: 25px; padding: 0 6px; border-radius: 0; color: #9daaba; font: 9px var(--mono); letter-spacing: .025em; }
+.switch-bank button { position: relative; flex: 1 0 auto; height: 25px; padding: 0 6px; border-radius: 0; color: #9daaba; font: 0.875rem var(--ui); letter-spacing: .025em; }
 .switch-bank button + button { margin-left: -1px; }
 .switch-bank button:first-child { border-radius: 2px 0 0 2px; }
 .switch-bank button:last-child { border-radius: 0 2px 2px 0; }
 .switch-bank button[aria-pressed=true] { z-index: 1; }
 .switch-bank button[aria-pressed=true]::after { position: absolute; content: ''; inset: auto 3px 0; height: 1px; background: var(--cyan); box-shadow: 0 0 5px var(--cyan); }
 .number-pill { flex: 1; min-width: 0; }
-.number-pill button, .number-pill input { width: 100%; min-width: 0; height: 20px; padding: 0 2px; text-align: center; color: #cdddef; font: 10px var(--mono); border: 1px solid transparent; background: #0b1018; border-radius: 2px; }
+.number-pill button, .number-pill input { width: 100%; min-width: 0; height: 20px; padding: 0 2px; text-align: center; color: #cdddef; font: 0.9375rem var(--ui); border: 1px solid transparent; background: #0b1018; border-radius: 2px; }
 .number-pill input { border-color: #337e75; }

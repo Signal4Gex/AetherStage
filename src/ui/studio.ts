@@ -5,7 +5,9 @@ import { NumericPill } from './controls/NumericPill'
 import { VOICE_METER_OFFSET, VOICE_PEAK_OFFSET } from '../audio/parameters'
 import { RotaryKnob } from './controls/RotaryKnob'
 import { SwitchBank } from './controls/SwitchBank'
-import { AudioEngine } from '../audio/engine'
+import { assembleSections, type AudioSection } from '../audio/sections'
+import { type Stem } from '../studio/project'
+import { AudioEngine, waveform } from '../audio/engine'
 import { bounceWav } from '../audio/exporter'
 import { instruments, type Instrument } from '../audio/synthesizers'
 import { bandDecay, createDemo, createEmitter, emitterMotion, MAX_EMITTERS, positionEmitter, type Emitter } from '../studio/project'
@@ -58,6 +60,19 @@ export function mountStudio(root: HTMLElement) {
           <div class="rack-list" data-el="rack"></div>
           <section class="emitter-controls" data-el="settings">
             <div class="selected-title"><i data-el="selected-dot"></i><h3 data-el="selected-name"></h3><button class="remove-button" data-el="remove" title="Remove selected emitter" aria-label="Remove selected emitter">×</button></div>
+            <details class="track-editor" data-el="track-editor" hidden>
+              <summary>Edit track sections</summary>
+              <p data-el="clip-info"></p>
+              <div class="section-fields">
+                <label>From (s)<input data-el="clip-in" type="number" min="0" step="any"></label>
+                <label>To (s)<input data-el="clip-out" type="number" min="0" step="any"></label>
+                <label>Copies<input data-el="clip-copies" type="number" min="1" step="1" value="1"></label>
+              </div>
+              <div class="section-actions">
+                <button data-edit="replace">Use section</button><button data-edit="append">Append section</button>
+                <button data-edit="undo">Undo edit</button><button data-edit="restore">Restore full track</button>
+              </div>
+            </details>
             <div class="inspector-controls">
               <div data-el="gain"></div><div data-el="speed"></div><div data-el="radius"></div><div data-el="doppler"></div><div data-el="reflect"></div>
             </div>
@@ -71,7 +86,7 @@ export function mountStudio(root: HTMLElement) {
             <div class="snap-bank"><button data-el="snap-center">CENTER</button><button data-el="snap-overhead">OVERHEAD</button></div>
           </section>
           <p class="empty-rack" data-el="empty" hidden>Add a synth, audio stem, or microphone to the room.</p>
-          <button class="import-zone" data-el="import"><strong>IMPORT STEMS</strong><small>WAV / MP3 / OGG / FLAC</small></button>
+          <button class="import-zone" data-el="import"><strong>IMPORT TRACKS</strong><small>WAV / MP3 / OGG / FLAC</small></button>
         </section>
         <div class="center-deck">
           <section class="panel viewport-panel" aria-label="Acoustic viewport">
@@ -191,7 +206,15 @@ export function mountStudio(root: HTMLElement) {
     renderRack()
     syncTransport()
   })
+  let editorTrack: Emitter | undefined
+  let fitTracks = false
+  const edits = new WeakMap<Emitter, { original: Stem; sections: AudioSection[]; history: AudioSection[][] }>()
+  function fitArrangement() {
+    const seconds = Math.max(0, ...project.emitters.map(track => track.source.kind === 'stem' ? track.source.stem.audio.duration : 0))
+    if (seconds > 0) project.bars = seconds * project.bpm / 240
+  }
   const timeline = new Timeline(element('timeline'), project, seek, select, bars => {
+    fitTracks = false
     project.bars = bars
     timeline.refresh()
     syncAudio(true)
@@ -251,6 +274,7 @@ export function mountStudio(root: HTMLElement) {
     label: 'BPM', min: 60, max: 180, step: 1, initial: project.bpm, compact: true,
     onChange: value => {
       project.bpm = value
+      if (fitTracks) fitArrangement()
       timeline.refresh()
       syncAudio(true)
     },
@@ -342,7 +366,7 @@ export function mountStudio(root: HTMLElement) {
   }
 
   function seek(beat: number) {
-    project.startBeat = clamp(beat, 0, project.bars * 4 - 0.01)
+    project.startBeat = clamp(beat, 0, Math.max(0, project.bars * 4 - 0.000001))
     project.epoch++
     syncAudio(true)
     timeline.update(project.startBeat)
@@ -448,6 +472,19 @@ export function mountStudio(root: HTMLElement) {
     if (!emitter) return
     element('selected-name').textContent = emitter.name
     element('selected-dot').style.background = emitter.color
+    const edit = edits.get(emitter)
+    element('track-editor').hidden = !edit
+    if (edit && emitter.source.kind === 'stem') {
+      const duration = edit.original.audio.duration
+      if (editorTrack !== emitter) {
+        element<HTMLInputElement>('clip-in').value = '0'
+        element<HTMLInputElement>('clip-out').value = String(duration)
+        element<HTMLInputElement>('clip-copies').value = '1'
+      }
+      element('clip-info').textContent = `Original ${duration.toFixed(2)} s · Edited ${emitter.source.stem.audio.duration.toFixed(2)} s`
+      root.querySelector<HTMLButtonElement>('[data-edit="undo"]')!.disabled = edit.history.length === 0
+    }
+    editorTrack = emitter
     pathBank.set(emitter.path)
     const guide = guideRows.get(emitter.slot)
     if (guide) guide.motion.textContent = trajectories[emitter.path]
@@ -489,15 +526,60 @@ export function mountStudio(root: HTMLElement) {
         const emitter = createEmitter(project, file.name.replace(/\.[^.]+$/, ''), { kind: 'stem', stem })
         if (point) emitter.center = contain({ ...point, x: point.x + 0.24 * loaded }, project.room)
         engine.installStem(emitter.slot, stem)
+        edits.set(emitter, { original: stem, sections: [{ start: 0, end: stem.audio.length, copies: 1 }], history: [] })
         insert(emitter)
+        fitTracks = true
+        fitArrangement()
+        timeline.refresh()
+        syncAudio(true)
         loaded++
       } catch (error) {
         errors.push(error instanceof Error ? error.message : `Could not load ${file.name}.`)
       }
     }
     if (errors.length) showToast(errors.join(' '))
-    else if (loaded) showToast(loaded === 1 ? 'Audio stem added to the room.' : `${loaded} audio stems added to the room.`)
+    else if (loaded) showToast(loaded === 1 ? 'Full track added. The arrangement fits the imported audio.' : `${loaded} tracks added to the room.`)
   }
+
+  element('track-editor').addEventListener('click', event => {
+    const action = (event.target as HTMLElement).closest<HTMLButtonElement>('button')?.dataset.edit
+    const track = activeTrack()
+    if (!action || !track || track.source.kind !== 'stem') return
+    const edit = edits.get(track)
+    if (!edit) return
+    const original = edit.original.audio
+    try {
+      let sections: AudioSection[]
+      if (action === 'undo') {
+        const previous = edit.history.at(-1)
+        if (!previous) return
+        sections = previous
+      } else if (action === 'restore') {
+        sections = [{ start: 0, end: original.length, copies: 1 }]
+      } else {
+        const section = {
+          start: Math.round(element<HTMLInputElement>('clip-in').valueAsNumber * original.sampleRate),
+          end: Math.round(element<HTMLInputElement>('clip-out').valueAsNumber * original.sampleRate),
+          copies: element<HTMLInputElement>('clip-copies').valueAsNumber,
+        }
+        sections = action === 'append' ? [...edit.sections, section] : [section]
+      }
+      const audio = assembleSections(original, sections)
+      const stem = audio === original ? edit.original : { audio, peaks: waveform(audio) }
+      engine.installStem(track.slot, stem)
+      track.source.stem = stem
+      if (action === 'undo') edit.history.pop()
+      else edit.history.push(edit.sections)
+      edit.sections = sections
+      fitTracks = true
+      fitArrangement()
+      seek(0)
+      timeline.refresh()
+      syncSettings()
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Could not apply this track edit.')
+    }
+  }, { signal })
 
   async function addMic() {
     add.open = false
@@ -520,6 +602,7 @@ export function mountStudio(root: HTMLElement) {
   function removeEmitter(emitter: Emitter) {
     engine.remove(emitter.slot)
     project.emitters = project.emitters.filter(track => track !== emitter)
+    if (fitTracks) fitArrangement()
     if (selectedSlot === emitter.slot) selectedSlot = project.emitters[0]?.slot ?? -1
     renderRack()
     syncAudio(true)

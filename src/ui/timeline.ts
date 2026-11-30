@@ -4,7 +4,7 @@ import type { Emitter, Project } from '../studio/project'
 import { NumericPill } from './controls/NumericPill'
 
 const previewBeats = 16
-const rulerHeight = 22
+const rulerHeight = 30
 const maxRowHeight = 38
 const historyBins = 2048
 
@@ -50,7 +50,9 @@ export class Timeline {
     this.canvas = this.track.querySelector('canvas')!
     this.paint = this.canvas.getContext('2d')
     this.playhead = this.track.querySelector('.playhead')!
-    this.length = new NumericPill(host.querySelector('[data-length]')!, 'Loop length in bars', value => changeLength(clamp(Math.round(value), 8, 64)), 0)
+    this.length = new NumericPill(host.querySelector('[data-length]')!, 'Loop length in bars', value => {
+      if (value > 0 && value * 240 / this.project.bpm * 48000 <= 0x7fffffff) changeLength(value)
+    }, 3)
     this.worker = new Worker(new URL('./waveforms.worker.ts', import.meta.url), { type: 'module' })
     this.worker.onmessage = ({ data }: MessageEvent<{ key: string; levels: Float32Array[] }>) => {
       this.pending.delete(data.key)
@@ -62,7 +64,7 @@ export class Timeline {
     const scrub = (event: PointerEvent) => {
       const rect = this.track.getBoundingClientRect()
       const max = this.project.bars * 4
-      this.seek(clamp((event.clientX - rect.left) / rect.width * max, 0, max - 0.01))
+      this.seek(clamp((event.clientX - rect.left) / rect.width * max, 0, Math.max(0, max - 0.000001)))
     }
     this.track.addEventListener('pointerdown', event => {
       if (event.button !== 0) return
@@ -79,7 +81,7 @@ export class Timeline {
         : event.key === 'Home' ? 0 : event.key === 'End' ? this.project.bars * 4 - 0.01 : undefined
       if (beat === undefined) return
       event.preventDefault()
-      this.seek(clamp(beat, 0, this.project.bars * 4 - 0.01))
+      this.seek(clamp(beat, 0, Math.max(0, this.project.bars * 4 - 0.000001)))
     })
     this.observer = new ResizeObserver(() => this.invalidate())
     this.observer.observe(this.viewport)
@@ -163,7 +165,9 @@ export class Timeline {
     const solo = emitters.some(emitter => emitter.solo)
     ctx.fillStyle = '#080d15'
     ctx.fillRect(0, 0, width, height)
-    ctx.font = '9px monospace'
+    ctx.font = '14px system-ui'
+    const labelWidth = ctx.measureText('64.1').width + 12
+    const barStride = 2 ** Math.max(0, Math.ceil(Math.log2(labelWidth / (4 * pixelsPerBeat))))
     for (let i = 0; i < emitters.length; i++) {
       const y = rulerHeight + this.rowHeight * i
       ctx.fillStyle = emitters[i].slot === this.selected ? '#132031' : i % 2 ? '#0b111a' : '#0d1420'
@@ -176,10 +180,10 @@ export class Timeline {
       if (!barLine && pixelsPerBeat < 7) continue
       const x = Math.round(beat * pixelsPerBeat)
       ctx.fillStyle = barLine ? '#314258' : '#1c293a'
-      ctx.fillRect(x, barLine ? 15 : 18, 1, height)
-      if (barLine && (beat / 4) % Math.max(1, Math.ceil(22 / (4 * pixelsPerBeat))) === 0) {
+      ctx.fillRect(x, barLine ? 21 : 25, 1, height)
+      if (barLine && (beat / 4) % barStride === 0) {
         ctx.fillStyle = '#93a7bd'
-        ctx.fillText(String(beat / 4 + 1).padStart(2, '0') + '.1', x + 4, 11)
+        ctx.fillText(String(beat / 4 + 1).padStart(2, '0') + '.1', x + 4, 18)
       }
     }
 
