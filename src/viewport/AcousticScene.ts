@@ -5,9 +5,9 @@ import {
 } from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { materials } from '../acoustics/materials'
-import { clamp, contain, headRelative, HEAD_RADIUS, traceReflections, type Vec3 } from '../acoustics/raytracer'
+import { clamp, contain, HEAD_RADIUS, traceReflections, type Vec3 } from '../acoustics/raytracer'
 import { VOICE_METER_OFFSET } from '../audio/parameters'
-import { emitterMotion, MAX_EMITTERS, positionEmitter, type Emitter, type Project } from '../studio/project'
+import { emitterMotion, positionEmitter, type Emitter, type Project } from '../studio/project'
 import { Architecture, facingCone, glowMaterial, ReflectionLines, WallHits, waveMaterial } from './visuals'
 
 export type CameraView = 'persp' | 'top' | 'side' | 'front' | 'ears'
@@ -20,7 +20,6 @@ interface EmitterVisual {
   rings: Group
   path: Line<BufferGeometry, LineDashedMaterial>
   pathKey: string
-  label: HTMLSpanElement
   phase: number
 }
 
@@ -35,7 +34,6 @@ interface SceneOptions {
 }
 
 const pathSamples = 112
-const labelOffsets = [-15, 5, -28, 18, -41, 31, -54, 44]
 const visualEarOffset = HEAD_RADIUS * 3.3
 const movement = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'KeyZ', 'KeyC', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'])
 
@@ -56,8 +54,6 @@ export class AcousticScene {
   private readonly wavePlane = new PlaneGeometry(1, 1)
   private readonly head = new Group()
   private readonly headCore = new Mesh(this.sphere, glowMaterial('#58e8ea'))
-  private readonly labelLayer = document.createElement('div')
-  private readonly headLabel = document.createElement('span')
   private readonly objects = new Map<number, EmitterVisual>()
   private readonly abort = new AbortController()
   private readonly resize: ResizeObserver
@@ -65,9 +61,6 @@ export class AcousticScene {
   private readonly pointer = new Vector2()
   private readonly plane = new Plane(new Vector3(0, 1, 0), 0)
   private readonly hitPoint = new Vector3()
-  private readonly screenPoint = new Vector3()
-  private readonly labelBounds = new Float32Array((MAX_EMITTERS + 1) * 3)
-  private labelCount = 0
   private readonly look = new Euler(0, 0, 0, 'YXZ')
   private readonly earLeft = new Vector3()
   private readonly earRight = new Vector3()
@@ -93,11 +86,7 @@ export class AcousticScene {
     canvas.className = 'viewport-canvas'
     canvas.tabIndex = 0
     canvas.setAttribute('aria-label', '3D acoustic room. Use W, A and D to move the listener, Shift and S to move backward, Q and E for height, arrow keys to turn, and Z and C to roll.')
-    this.labelLayer.className = 'scene-labels'
-    this.headLabel.className = 'object-label head-label'
-    this.headLabel.textContent = 'LISTENER'
-    this.labelLayer.append(this.headLabel)
-    host.append(canvas, this.labelLayer)
+    host.append(canvas)
 
     this.scene.background = new Color(0x080d15)
     this.scene.fog = new Fog(0x080d15, 22, 82)
@@ -265,13 +254,8 @@ export class AcousticScene {
     const path = new Line(new BufferGeometry().setAttribute('position', points).setAttribute('lineDistance', distances),
       new LineDashedMaterial({ color: emitter.color, dashSize: 0.18, gapSize: 0.14, transparent: true, depthWrite: false, opacity: 0.5 }))
     path.frustumCulled = false
-    const label = document.createElement('span')
-    label.className = 'object-label'
-    label.style.setProperty('--source-color', emitter.color)
-    label.textContent = emitter.name
-    this.labelLayer.append(label)
     this.scene.add(body, path)
-    const visual = { emitter, body, core, wave, rings, path, label, pathKey: '', phase: emitter.slot * 0.17 % 1 }
+    const visual = { emitter, body, core, wave, rings, path, pathKey: '', phase: emitter.slot * 0.17 % 1 }
     this.objects.set(emitter.slot, visual)
     return visual
   }
@@ -281,7 +265,6 @@ export class AcousticScene {
     visual.body.traverse(object => { if (object instanceof Mesh) object.material.dispose() })
     visual.path.material.dispose()
     visual.path.geometry.dispose()
-    visual.label.remove()
     this.objects.delete(visual.emitter.slot)
   }
 
@@ -353,47 +336,6 @@ export class AcousticScene {
     this.hits.commit()
   }
 
-  private labelAt(label: HTMLElement, point: Vector3, low = false) {
-    const projected = this.screenPoint.copy(point).project(this.camera)
-    const x = (projected.x + 1) * this.frameWidth * 0.5
-    const y = (1 - projected.y) * this.frameHeight * 0.5
-    if (projected.z <= -1 || projected.z >= 1 || x < 8 || x > this.frameWidth - 8 || y < 45 || y > this.frameHeight - 12) {
-      label.hidden = true
-      return
-    }
-    const width = (label.textContent?.length ?? 0) * 6.25
-    const flip = x + width + 19 > this.frameWidth && x > this.frameWidth * 0.52
-    const left = clamp(flip ? x - width - 16 : x + 16, 5, Math.max(5, this.frameWidth - width - 5))
-    for (let i = 0; i < labelOffsets.length; i++) {
-      const index = low && i < 2 ? 1 - i : i
-      const top = Math.round(y + labelOffsets[index])
-      if (top < 43 || top > this.frameHeight - 25) continue
-      let overlap = false
-      for (let j = 0; j < this.labelCount; j++) {
-        const offset = j * 3
-        if (Math.abs(top - this.labelBounds[offset + 2]) < 12 &&
-            left < this.labelBounds[offset + 1] + 7 && left + width + 7 > this.labelBounds[offset]) {
-          overlap = true
-          break
-        }
-      }
-      if (overlap) continue
-      const offset = this.labelCount++ * 3
-      this.labelBounds[offset] = left
-      this.labelBounds[offset + 1] = left + width
-      this.labelBounds[offset + 2] = top
-      const dx = x - (flip ? left + width : left)
-      const dy = y - (top + 5)
-      label.hidden = false
-      label.classList.toggle('tag-left', flip)
-      label.style.transform = `translate3d(${Math.round(left)}px,${top}px,0)`
-      label.style.setProperty('--line-angle', `${Math.atan2(dy, dx).toFixed(3)}rad`)
-      label.style.setProperty('--line-size', `${Math.round(Math.hypot(dx, dy))}px`)
-      return
-    }
-    label.hidden = true
-  }
-
   render(beat: number, now: number, levels: Float32Array) {
     if (this.contextLost) return
     this.latestBeat = beat
@@ -426,22 +368,9 @@ export class AcousticScene {
       visual.wave.scale.setScalar(2.3 + level * 2.1)
       visual.wave.material.uniforms.uPulse.value = level
       visual.wave.material.uniforms.uPhase.value = visual.phase
-      visual.label.classList.toggle('selected', this.selected === emitter.slot)
-      const relative = headRelative(point, this.project.listener)
-      const name = emitter.name.length > 36 ? emitter.name.slice(0, 35) + '…' : emitter.name
-      const tag = `${name} · ${relative.distance.toFixed(1)} m · ${Math.round(relative.elevation * 180 / Math.PI)}°`
-      if (visual.label.textContent !== tag) visual.label.textContent = tag
       this.syncPath(visual)
       visual.path.material.opacity = this.selected === emitter.slot ? 0.68 : 0.45
     }
-    this.labelCount = 0
-    const selected = this.objects.get(this.selected)
-    if (selected) this.labelAt(selected.label, selected.body.position)
-    for (const visual of this.objects.values()) {
-      if (visual !== selected) this.labelAt(visual.label, visual.body.position, visual.emitter.slot % 2 === 1)
-    }
-    if (this.pov) this.headLabel.hidden = true
-    else this.labelAt(this.headLabel, this.head.position)
     this.rays.mesh.visible = this.hits.mesh.visible = this.showRays
     if (now - this.previousRayTime > (this.secondOrder ? 48 : 26)) {
       this.syncRays()
@@ -594,6 +523,5 @@ export class AcousticScene {
     this.renderer.dispose()
     this.renderer.forceContextLoss()
     this.renderer.domElement.remove()
-    this.labelLayer.remove()
   }
 }

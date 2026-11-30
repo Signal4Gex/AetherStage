@@ -123,15 +123,9 @@ h1, h2, h3, p { margin: 0; }
 .viewport-info small { font: 9px var(--mono); color: #788da3; }
 .viewport-bottom { display: flex; align-items: center; justify-content: space-between; inset: auto 0 0; border-top: 1px solid #1d2b3b; color: #91a5bc; min-height: 22px; padding: 4px 8px; font: 9px var(--mono); background: #080e16d9; }
 .scene-axis { bottom: 29px; right: 10px; }
-.viewport-canvas, .scene-labels { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+.viewport-canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
 .viewport-canvas { cursor: grab; touch-action: none; }
 .viewport-canvas:focus-visible { outline-offset: -1px; }
-.scene-labels { pointer-events: none; z-index: 2; }
-.object-label { position: absolute; top: 0; left: 0; white-space: nowrap; max-width: 100%; color: var(--source-color); font: 10px var(--mono); letter-spacing: .025em; text-shadow: 0 1px 3px #03060b, 0 0 7px #03060b; opacity: .69; }
-.object-label::before { content: ''; position: absolute; width: var(--line-size); height: 1px; background: currentColor; opacity: .65; left: 0; top: 5px; transform-origin: left; transform: rotate(var(--line-angle)); }
-.object-label.tag-left::before { left: 100%; }
-.object-label.selected { opacity: 1; font-weight: 650; }
-.head-label { --source-color: #78aeb6; color: #87adb4; opacity: .66; }
 .drop-overlay { display: grid; place-content: center; justify-items: center; gap: 7px; position: absolute; z-index: 6; color: #9cfff0; font-size: 11px; background: #0b292eeb; border: 1px dashed #47d8c5; pointer-events: none; inset: 6px; border-radius: 2px; }
 
 .timeline { display: grid; grid-template-rows: 27px minmax(0, 1fr); }
@@ -263,3 +257,37 @@ kbd { display: inline-block; padding: 1px 3px; color: #def3f2; border: 1px solid
 @media (prefers-reduced-motion: reduce) {
   .load-track i { transition: none; }
 }
+
+/* Frame the chamber as an instrument window, with controls and readouts on the bezel. */
+.viewport-panel {
+  background: linear-gradient(115deg, #152126, #10171a 40%, #111b20);
+  border-inline: 1px solid #364348;
+}
+.viewport-panel .camera-strip {
+  position: static;
+  flex: none;
+  flex-wrap: wrap;
+  padding: 6px 8px;
+  background: linear-gradient(#273237, #131b1f);
+  border-block: 1px solid #39464a;
+}
+.viewport { margin-inline: 4px; border-radius: 5px; box-shadow: 0 0 0 1px #070b0d; }
+.viewport-panel .viewport-info, .viewport-panel .viewport-bottom {
+  position: static;
+  flex: none;
+  padding: 4px 10px;
+}
+.viewport-panel .viewport-info { display: flex; align-items: baseline; justify-content: space-between; }
+.source-guide { flex: 0 1 auto; max-height: min(15vh, 156px); overflow: auto; scrollbar-width: thin; background: #0c1417; }
+.source-guide table { border-collapse: collapse; width: 100%; text-align: left; font: 10px var(--mono); font-variant-numeric: tabular-nums; }
+.source-guide th, .source-guide td { padding: 3px 8px; border-bottom: 1px solid #253338; }
+.source-guide th { position: sticky; top: 0; z-index: 1; background: #192427; color: #b5c2be; font-weight: 500; }
+.source-guide td { color: #b9c8cd; }
+.source-guide button { display: inline-flex; align-items: center; gap: 7px; text-align: left; overflow-wrap: anywhere; background: transparent; border: 0; color: #e1e8e5; font: inherit; padding: 2px 0; }
+.source-guide button::before { content: ''; flex: none; width: 9px; height: 9px; border-radius: 50%; background: radial-gradient(circle at 32% 26%, white, var(--source-color) 40%, #243033); }
+[data-el="path"].switch-bank { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 2px; }
+[data-el="path"].switch-bank button { padding-inline: 0; margin: 0; }
+.chassis-badge h1 { letter-spacing: .14em; color: #e7e6d9; }
+.mastering, .rack { background: linear-gradient(110deg, #192126, #101619 75%); }
+.listener-bank { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; }
+.listener-bank button { min-height: 23px; padding-inline: 1px; font: 10px var(--mono); color: #c8d7cd; }
