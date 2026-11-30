@@ -18,7 +18,26 @@ export class Architecture extends Group {
   private readonly perimeter = new LineSegments(new EdgesGeometry(this.solid), new LineBasicMaterial({
     color: 0x576c87, transparent: true, opacity: 0.64,
   }))
-  private readonly floor = new Mesh(new PlaneGeometry(1, 1), new MeshBasicMaterial({ color: 0x0d1626 }))
+  private readonly floor = new Mesh(new PlaneGeometry(1, 1), new ShaderMaterial({
+    uniforms: { finish: { value: new Color() } },
+    vertexShader: `
+      varying vec2 floorUv;
+      void main() {
+        floorUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }`,
+    fragmentShader: `
+      uniform vec3 finish;
+      varying vec2 floorUv;
+      void main() {
+        vec2 p = floorUv * 2.0 - 1.0;
+        float edge = max(abs(p.x), abs(p.y));
+        float rail = 1.0 - smoothstep(0.0, max(fwidth(edge), 0.002), abs(edge - 0.97));
+        float wash = exp(-2.2 * dot(p - vec2(-0.25, 0.2), p - vec2(-0.25, 0.2)));
+        gl_FragColor = vec4(finish * (0.45 + wash) + vec3(0.13, 0.19, 0.18) * rail, 1.0);
+        #include <colorspace_fragment>
+      }`,
+  }))
   private readonly grid = new LineSegments(new BufferGeometry(), new ShaderMaterial({
     vertexShader: `
       attribute float major;
@@ -73,7 +92,7 @@ export class Architecture extends Group {
     this.sides.material.color.setHex(material.color)
     this.sides.material.opacity = material.opacity * 0.82
     this.floor.scale.set(width, depth, 1)
-    this.floor.material.color.setHex(0x0d1626).lerp(this.sides.material.color, 0.018)
+    this.floor.material.uniforms.finish.value.setHex(0x1d2b30).lerp(this.sides.material.color, 0.08)
     const w = width / 2
     const d = depth / 2
     let corner = 0
@@ -270,8 +289,14 @@ export function glowMaterial(color: string) {
       varying vec3 vNormal;
       varying vec3 vView;
       void main() {
-        float rim = pow(1.0 - abs(dot(normalize(vNormal), normalize(vView))), 2.2);
-        gl_FragColor = vec4(mix(uColor * 0.48, uColor * 1.5 + 0.13, rim), 1.0);
+        vec3 n = normalize(vNormal);
+        vec3 v = normalize(vView);
+        vec3 light = normalize(vec3(-0.45, 0.75, 0.65));
+        float rim = pow(1.0 - abs(dot(n, v)), 2.7);
+        float diffuse = max(dot(n, light), 0.0);
+        float glint = pow(max(dot(n, normalize(light + v)), 0.0), 28.0);
+        vec3 enamel = uColor * (0.17 + diffuse * 0.92 + rim * 1.25);
+        gl_FragColor = vec4(enamel + vec3(0.8, 0.91, 1.0) * glint, 1.0);
         #include <colorspace_fragment>
       }
     `,

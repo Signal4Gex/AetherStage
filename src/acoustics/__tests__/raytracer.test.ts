@@ -98,3 +98,14 @@ describe('tempo-synced paths', () => {
     }
   })
 })
+
+describe('directional travel', () => {
+  it.each([['sweep', 'x'], ['lift', 'y'], ['depth', 'z']] as const)(
+    '%s travels only on the %s axis',
+    (kind, axis) => {
+      const center = { x: 1, y: 2, z: 3 }
+      const peak = trajectory(kind, center, 1, 120, 1, 2).position
+      expect(peak).toEqual({ ...center, [axis]: center[axis] + 2 })
+    },
+  )
+})

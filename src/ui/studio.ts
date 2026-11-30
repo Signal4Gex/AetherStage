@@ -1,6 +1,6 @@
 import { materials, type MaterialId } from '../acoustics/materials'
-import { clamp, contain, type Room, type Vec3 } from '../acoustics/raytracer'
-import type { TrajectoryId } from '../acoustics/trajectories'
+import { clamp, contain, headRelative, type Room, type Vec3 } from '../acoustics/raytracer'
+import { trajectories, type TrajectoryId } from '../acoustics/trajectories'
 import { NumericPill } from './controls/NumericPill'
 import { VOICE_METER_OFFSET, VOICE_PEAK_OFFSET } from '../audio/parameters'
 import { RotaryKnob } from './controls/RotaryKnob'
@@ -67,6 +67,7 @@ export function mountStudio(root: HTMLElement) {
               <div><span>Y</span><div data-el="y"></div></div>
               <div><span>Z</span><div data-el="z"></div></div>
             </div>
+            <div class="listener-bank" aria-label="Place source around listener">${['Left', 'Front', 'Right', 'Behind'].map(side => `<button type="button" data-side="${side}" title="Place two metres ${side.toLowerCase()} of the listener, relative to their heading">${side}</button>`).join('')}</div>
             <div class="snap-bank"><button data-el="snap-center">CENTER</button><button data-el="snap-overhead">OVERHEAD</button></div>
           </section>
           <p class="empty-rack" data-el="empty" hidden>Add a synth, audio stem, or microphone to the room.</p>
@@ -74,7 +75,6 @@ export function mountStudio(root: HTMLElement) {
         </section>
         <div class="center-deck">
           <section class="panel viewport-panel" aria-label="Acoustic viewport">
-            <div class="viewport" data-el="viewport">
               <div class="camera-strip">
                 <div data-el="cameras"></div>
                 <button data-el="focus" title="Frame selected emitter (F)">FOCUS</button>
@@ -84,12 +84,16 @@ export function mountStudio(root: HTMLElement) {
                   <button data-el="frame" aria-label="Frame room" title="Frame room">FIT</button>
                 </div>
               </div>
-              <div class="viewport-info"><span data-el="view-mode">ACOUSTIC CHAMBER</span><small data-el="room-size"></small></div>
-              <div class="scene-axis" aria-label="Room axes"><span>X</span><span>Y</span><span>Z</span><i></i></div>
+            <div class="viewport" data-el="viewport">
               <div class="viewport-unavailable" data-el="webgl" hidden>WebGL 2 is unavailable. You can still play, mix, and export the scene.</div>
-              <div class="viewport-bottom"><span><i></i> Reflection paths</span><span data-el="view-help">Drag to orbit · Shift + drag objects to elevate</span></div>
               <div class="drop-overlay" data-el="drop" hidden><b>Drop to place emitter</b><span>The sound source will appear at this point.</span></div>
             </div>
+              <div class="viewport-info"><span data-el="view-mode">ACOUSTIC CHAMBER</span><small data-el="room-size"></small></div>
+            <div class="source-guide" tabindex="0" aria-label="Sound source guide">
+              <table><thead><tr><th>Sound source</th><th>Motion</th><th>Range / elevation</th></tr></thead>
+              <tbody data-el="source-guide"></tbody></table>
+            </div>
+              <div class="viewport-bottom"><span><i></i> Reflection paths</span><span data-el="view-help">Drag to orbit · Shift + drag objects to elevate</span></div>
           </section>
 
         </div>
@@ -218,6 +222,7 @@ export function mountStudio(root: HTMLElement) {
   })] as const)
   const pathBank = new SwitchBank<TrajectoryId>(element('path'), [
     ['static', 'STATIC'], ['orbit', 'ORBIT'], ['helix', 'HELIX'], ['pendulum', 'PENDULUM'], ['swarm', 'FIG-8'],
+    ['sweep', 'SWEEP'], ['depth', 'PASS'], ['lift', 'LIFT'], ['wheel', 'WHEEL'], ['bank', 'BANK'],
   ], 'Trajectory mode', value => {
     const emitter = activeTrack()
     if (!emitter) return
@@ -381,7 +386,28 @@ export function mountStudio(root: HTMLElement) {
     return instruments[emitter.source.instrument]
   }
 
+  const guideRows = new Map<number, { motion: HTMLTableCellElement; location: HTMLTableCellElement }>()
+  function renderGuide() {
+    const body = element<HTMLTableSectionElement>('source-guide')
+    body.replaceChildren()
+    guideRows.clear()
+    for (const emitter of project.emitters) {
+      const row = body.insertRow()
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.textContent = emitter.name
+      button.title = sourceName(emitter)
+      button.style.setProperty('--source-color', emitter.color)
+      button.addEventListener('click', () => select(emitter.slot))
+      row.insertCell().append(button)
+      const motion = row.insertCell()
+      motion.textContent = trajectories[emitter.path]
+      guideRows.set(emitter.slot, { motion, location: row.insertCell() })
+    }
+  }
+
   function renderRack() {
+    renderGuide()
     channelMeters.clear()
     const rows = project.emitters.map(emitter => {
       const row = document.createElement('div')
@@ -423,6 +449,8 @@ export function mountStudio(root: HTMLElement) {
     element('selected-name').textContent = emitter.name
     element('selected-dot').style.background = emitter.color
     pathBank.set(emitter.path)
+    const guide = guideRows.get(emitter.slot)
+    if (guide) guide.motion.textContent = trajectories[emitter.path]
     for (const [key, knob] of trackKnobs) {
       const value = emitter[key]
       knob.set(key === 'gain' ? Math.max(-48, 20 * Math.log10(value)) : key === 'doppler' || key === 'reflect' ? value * 100 : value)
@@ -611,6 +639,20 @@ export function mountStudio(root: HTMLElement) {
     void loadFiles(Array.from(file.files ?? []))
     file.value = ''
   }, { signal })
+  const bearings: Record<string, number> = { Left: -Math.PI / 2, Front: 0, Right: Math.PI / 2, Behind: Math.PI }
+  for (const button of root.querySelectorAll<HTMLButtonElement>('[data-side]')) {
+    button.addEventListener('click', () => {
+      const emitter = activeTrack()
+      if (!emitter) return
+      const listener = project.listener
+      const angle = listener.yaw + bearings[button.dataset.side!]
+      placeEmitter(emitter, {
+        x: listener.x + 2 * Math.sin(angle),
+        y: listener.y,
+        z: listener.z - 2 * Math.cos(angle),
+      })
+    }, { signal })
+  }
   for (const [id, height] of [['snap-center', 0.5], ['snap-overhead', 0.8]] as const) {
     element(id).addEventListener('click', () => {
       const emitter = activeTrack()
@@ -750,6 +792,7 @@ export function mountStudio(root: HTMLElement) {
     void loadFiles(Array.from(event.dataTransfer?.files ?? []), point)
   }, { signal })
 
+  let lastGuideUpdate = -Infinity
   function draw(now: number) {
     const data = engine.read(project)
     if (data.ended && project.playing) {
@@ -763,6 +806,17 @@ export function mountStudio(root: HTMLElement) {
     const sixteenth = Math.floor((musicalBeat % 1) * 4) + 1
     readouts.time.textContent = `${String(bar).padStart(2, '0')}:${String(beat).padStart(2, '0')}:${String(sixteenth).padStart(2, '0')}`
     scene?.render(data.beat, now, data.levels)
+    if (now - lastGuideUpdate >= 200) {
+      for (const track of project.emitters) {
+        const row = guideRows.get(track.slot)
+        if (!row) continue
+        const { position } = emitterMotion(track, project, data.beat)
+        const { distance, elevation } = headRelative(position, project.listener)
+        const location = `${distance.toFixed(1)} m / ${Math.round(elevation * 180 / Math.PI)}°`
+        if (row.location.textContent !== location) row.location.textContent = location
+      }
+      lastGuideUpdate = now
+    }
     engine.update(project, data.beat, now)
     timeline.update(musicalBeat, data.levels)
     const emitter = activeTrack()
