@@ -361,3 +361,62 @@ kbd { display: inline-block; padding: 1px 3px; color: #def3f2; border: 1px solid
 .section-actions { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
 .section-actions button { min-height: 32px; }
 .timeline-config .number-pill { width: 72px; }
+
+/* Recorder channel modules and meter bridge */
+.work-grid { gap: 7px; padding: 7px; background: #151514; }
+.panel.rack, .panel.mastering {
+  border: 1px solid #34322f; border-radius: 9px;
+  background: linear-gradient(110deg,#383a37,#252725 48%,#202220);
+  box-shadow: inset 1px 1px #ffffff29, inset -2px -2px #100f0e, 0 2px 4px #0008;
+}
+.rail-heading { padding: 10px 16px; background: linear-gradient(#474944,#333632); border-bottom: 2px solid #151715; }
+.rail-heading h2 { color: #f2e6ce; font: 650 1.15rem system-ui,sans-serif; letter-spacing: .015em; text-transform: none; }
+.rack-list { display: flex; overflow-x: auto; overflow-y: hidden; max-height: none; padding: 6px; gap: 3px; min-height: 190px; }
+.emitter-row {
+  display: grid; grid-template: 45px 86px 32px / minmax(0,1fr);
+  align-items: stretch; flex: 1 0 84px; height: auto; padding: 5px; gap: 3px;
+  background: linear-gradient(90deg,#393a37,#555650 18%,#3d3e39 92%,#282926);
+  border: 1px solid #171918; border-top: 3px solid var(--source-color); border-radius: 4px;
+}
+.emitter-row.selected { background: linear-gradient(90deg,#52514a,#64635a 30%,#504f47); }
+.emitter-row .emitter-select { padding: 1px; justify-content: center; }
+.emitter-meta { text-align: center; }
+.emitter-meta strong { font-size: .92rem; white-space: normal; line-height: 1.12; }
+.emitter-meta small { display: none; }
+.emitter-row .channel-meter { position: absolute; top: 58px; left: 12%; width: 6px; height: 62px; border-radius: 2px; }
+.strip-gain { display: grid; justify-items: center; grid-template-rows: 66px auto; }
+.strip-gain input { writing-mode: vertical-lr; direction: rtl; appearance: none; width: 28px; height: 64px; cursor: ns-resize; background: transparent; }
+.strip-gain input::-webkit-slider-runnable-track { width: 5px; border-radius: 4px; background: #0d0e0e; box-shadow: 1px 0 1px #a4a498; }
+.strip-gain input::-webkit-slider-thumb { appearance: none; margin-left: -10px; width: 25px; height: 15px; border: 1px solid #252523; border-radius: 3px; background: linear-gradient(#e2dfd0,#9a9789 42%,#181915 46% 54%,#bbb8ad 58%,#79786f); box-shadow: 0 3px 3px #000b; }
+.strip-gain input::-moz-range-thumb { width: 25px; height: 15px; background: #c6c2b6; }
+.strip-gain output { color: #fff3d9; font: .875rem var(--mono); }
+.emitter-row .mix-buttons { justify-content: center; }
+.emitter-row .track-grip { position: absolute; right: 3px; top: 64px; }
+.emitter-controls { margin: 4px 7px 9px; padding: 10px; border: 1px solid #161713; border-radius: 5px; background: linear-gradient(115deg,#30332f,#222521); }
+.inspector-controls { padding: 8px 0; background: #191c19; border-color: #373a32; border-radius: 5px; }
+.dial { position: relative; }
+.dial::before { content:''; position:absolute; inset: 20%; border-radius:50%; background: center / contain no-repeat url('../assets/console-dial.webp'); box-shadow: 0 2px 3px #000; }
+.dial svg { position: relative; }
+.dial .dial-face { fill: transparent; stroke: none; }
+.dial .dial-needle { stroke:#161915; stroke-width:2.1; }
+.meter-section { margin: 8px; padding: 10px; background: #20231f; border:1px solid #131512; border-radius:5px; box-shadow: inset 0 1px #ffffff16; }
+.instrument-title h3 { color:#eee1c4; }
+.stereo-section canvas { border:5px solid #121511; border-radius:14px; box-shadow:0 1px 1px #77766b; }
+.master-digits > div { background:linear-gradient(#151a15,#242b20); border-color:#11140f; }
+.master-digits output { color:#dbecb1; }
+.viewport-panel { border-radius:10px; padding:4px; background:linear-gradient(125deg,#46453f,#222421 45%,#3c3c36); box-shadow: inset 0 1px #77756a; }
+.viewport { border-radius:10px; margin: 2px; }
+.import-zone { background: #333934; border:1px solid #687468; border-radius:5px; }
+
+.analog-meter { display:block; width:calc(100% - 18px); height:auto; margin:10px 9px; border-radius:9px; background:center / 100% 100% url('../assets/analog-meter.webp'); box-shadow:0 3px 5px #10110f; }
+.emitter-row { flex-basis:104px; }
+.emitter-meta strong { font-size:1rem; overflow-wrap:anywhere; }
+.emitter-row .rename-entry { position:absolute; top:5px; left:1px; right:1px; margin:0; z-index:2; }
+.rack-list { scrollbar-width: thin; }
+
+.workspace { grid-template-rows: minmax(0,1fr) clamp(158px,24vh,240px) auto 26px; }
+.tone-strip { display:flex; flex-wrap:wrap; gap:8px 18px; align-items:center; padding:8px 12px; background:#30332e; border-block:1px solid #57584f; }
+.tone-strip label { display:inline-flex; align-items:center; gap:5px; }
+.tone-strip input[type=number] { width:5.5em; }
+.tone-strip input,.tone-strip select { accent-color:#cebd94; color-scheme:dark; font:inherit; }
+.tone-strip output { color:#ebd5a1; }

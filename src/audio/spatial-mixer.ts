@@ -199,6 +199,12 @@ export class SpatialMixer {
   private readonly loudness: Loudness | undefined
   private readonly truePeak: StereoTruePeak | undefined
   private readonly fadeCoefficient: number
+  private toneGain = 0
+  private toneTarget = 0
+  private phaseL = 0
+  private phaseR = 0
+  private stepL = 0
+  private stepR = 0
   private bpmStep = 0
   private bpm = 110
   private loopBeats = 32
@@ -244,6 +250,12 @@ export class SpatialMixer {
         this.voices[i].kind = INACTIVE
       }
     }
+    this.toneTarget = data[offset + Master.ToneLevel]
+    this.stepL = Math.min(0.495, data[offset + Master.ToneLeft] / this.rate)
+    this.stepR = Math.min(0.495, data[offset + Master.ToneRight] / this.rate)
+    if (reset) {
+      this.phaseL = this.phaseR = this.toneGain = 0
+    }
     this.playing = data[offset + Master.Playing] === 1
     this.bpm = data[offset + Master.Bpm]
     this.bpmStep = this.bpm / (60 * this.rate)
@@ -277,6 +289,13 @@ export class SpatialMixer {
       }
       let l = 0
       let r = 0
+      this.toneGain += this.fadeCoefficient * ((playing ? this.toneTarget : 0) - this.toneGain)
+      if (this.toneGain > 1e-7) {
+        if (this.stepL > 0) l = this.toneGain * Math.sin(2 * Math.PI * this.phaseL)
+        if (this.stepR > 0) r = this.toneGain * Math.sin(2 * Math.PI * this.phaseR)
+        this.phaseL = (this.phaseL + this.stepL) % 1
+        this.phaseR = (this.phaseR + this.stepR) % 1
+      }
       let wet = 0
       const loopBeat = this.beat % this.loopBeats
       const seconds = loopBeat * (60 / this.bpm)

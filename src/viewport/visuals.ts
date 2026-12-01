@@ -16,9 +16,10 @@ export class Architecture extends Group {
   private readonly solid = new BoxGeometry(1, 1, 1)
   private readonly sides = new Mesh(this.solid, new MeshBasicMaterial({ transparent: true, depthWrite: false }))
   private readonly perimeter = new LineSegments(new EdgesGeometry(this.solid), new LineBasicMaterial({
-    color: 0x576c87, transparent: true, opacity: 0.64,
+    color: 0xa89a80, transparent: true, opacity: 0.13,
   }))
   private readonly floor = new Mesh(new PlaneGeometry(1, 1), new ShaderMaterial({
+    transparent: true, depthWrite: false,
     uniforms: { finish: { value: new Color() } },
     vertexShader: `
       varying vec2 floorUv;
@@ -34,7 +35,12 @@ export class Architecture extends Group {
         float edge = max(abs(p.x), abs(p.y));
         float rail = 1.0 - smoothstep(0.0, max(fwidth(edge), 0.002), abs(edge - 0.97));
         float wash = exp(-2.2 * dot(p - vec2(-0.25, 0.2), p - vec2(-0.25, 0.2)));
-        gl_FragColor = vec4(finish * (0.45 + wash) + vec3(0.13, 0.19, 0.18) * rail, 1.0);
+        float halo = exp(-4.0 * dot(p, p));
+        float radius = length(p);
+        float contour = 1.0 - smoothstep(0.002, 0.002 + fwidth(radius), abs(fract(radius * 4.0 + 0.5) - 0.5));
+        float fade = 1.0 - smoothstep(0.70, 1.02, edge);
+        vec3 light = finish * (0.6 + wash) + vec3(0.12, 0.24, 0.21) * contour;
+        gl_FragColor = vec4(light, fade * (0.32 + halo * 0.42 + contour * 0.17) + rail * 0.08);
         #include <colorspace_fragment>
       }`,
   }))
@@ -84,13 +90,18 @@ export class Architecture extends Group {
     this.add(this.floor, this.grid, this.marks, this.sides, this.perimeter, this.brackets)
   }
 
+  showWalls(visible: boolean) {
+    this.sides.visible = this.perimeter.visible = this.brackets.visible = visible
+    this.grid.visible = this.marks.visible = visible
+  }
+
   setRoom(room: Room, material: SurfaceMaterial) {
     const { width, height, depth } = room
     this.sides.scale.set(width, height, depth)
     this.perimeter.scale.copy(this.sides.scale)
     this.perimeter.position.y = this.sides.position.y = height / 2
     this.sides.material.color.setHex(material.color)
-    this.sides.material.opacity = material.opacity * 0.82
+    this.sides.material.opacity = material.opacity * 0.16
     this.floor.scale.set(width, depth, 1)
     this.floor.material.uniforms.finish.value.setHex(0x1d2b30).lerp(this.sides.material.color, 0.08)
     const w = width / 2

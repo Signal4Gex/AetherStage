@@ -32,6 +32,7 @@ export interface Emitter {
 }
 
 export interface Project {
+  tone?: { enabled: boolean; carrier: number; difference: number; level: number }
   bpm: number
   bars: number
   loop: boolean

@@ -89,6 +89,7 @@ export class AcousticScene {
     host.append(canvas)
 
     host.dataset.camera = this.view
+    this.architecture.showWalls(false)
     this.scene.fog = new Fog(0x080d15, 22, 82)
     this.scene.add(this.architecture, this.rays.mesh, this.hits.mesh, this.head)
     this.makeHead()
@@ -132,7 +133,7 @@ export class AcousticScene {
     const spread = Math.max(width, depth, height * 1.9)
     const fit = this.orbitFit
     this.orbit.target.set(0, height * 0.28, 0)
-    this.orbitCamera.position.set(spread * 0.81 * fit, height * 0.45 + spread * 0.54 * fit, spread * 1.19 * fit)
+    this.orbitCamera.position.set(spread * 0.49 * fit, height * 0.39 + spread * 0.39 * fit, spread * 1.05 * fit)
     this.orbit.update()
     this.focusZoom = false
     this.orthoTarget.set(0, height / 2, 0)
@@ -143,6 +144,7 @@ export class AcousticScene {
     if (this.drag) this.finishDrag()
     this.view = view
     this.host.dataset.camera = view
+    this.architecture.showWalls(view !== 'persp' && view !== 'ears')
     this.orbit.enabled = view === 'persp'
     if (this.pov) this.renderer.domElement.focus({ preventScroll: true })
     this.focusZoom = false
@@ -363,7 +365,7 @@ export class AcousticScene {
       const point = emitterMotion(emitter, this.project, beat).position
       visual.body.position.set(point.x, point.y, point.z)
       const level = this.project.playing ? clamp((levels[VOICE_METER_OFFSET + emitter.slot] || 0) * 17, 0, 1) : 0
-      visual.core.scale.setScalar(0.20 + 0.08 * level + (this.selected === emitter.slot ? 0.025 : 0))
+      visual.core.scale.setScalar(0.29 + 0.10 * level + (this.selected === emitter.slot ? 0.025 : 0))
       visual.rings.scale.setScalar(1 + 0.2 * level)
       visual.phase = (visual.phase + dt * (0.64 + 0.42 * level)) % 1
       visual.wave.scale.setScalar(2.3 + level * 2.1)

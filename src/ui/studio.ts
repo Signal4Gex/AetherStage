@@ -12,7 +12,7 @@ import { bounceWav } from '../audio/exporter'
 import { instruments, type Instrument } from '../audio/synthesizers'
 import { bandDecay, createDemo, createEmitter, emitterMotion, MAX_EMITTERS, positionEmitter, type Emitter } from '../studio/project'
 import { AcousticScene, type CameraView } from '../viewport/AcousticScene'
-import { asDecibels, levelLabel, PeakBar, StereoScope } from './meters'
+import { drawPeakNeedle, asDecibels, levelLabel, PeakBar, StereoScope } from './meters'
 import { Timeline } from './timeline'
 
 const viewModes = [['persp', 'PERSP'], ['top', 'TOP'], ['side', 'SIDE'], ['front', 'FRONT'], ['ears', 'EAR POV']] as const
@@ -45,7 +45,7 @@ export function mountStudio(root: HTMLElement) {
     <div class="workspace">
       <div class="work-grid">
         <section class="panel rack" aria-label="Emitter rack">
-          <div class="panel-heading rail-heading"><h2>EMITTER CONSOLE <small data-el="count"></small></h2>
+          <div class="panel-heading rail-heading"><h2>Channel strips <small data-el="count"></small></h2>
             <details class="add-menu" data-el="add">
               <summary aria-label="Add emitter" title="Add emitter">+</summary>
               <div class="add-popover">
@@ -113,7 +113,8 @@ export function mountStudio(root: HTMLElement) {
 
         </div>
         <aside class="panel mastering" aria-label="Mastering and acoustic telemetry">
-          <div class="panel-heading rail-heading"><h2>MASTER BUS</h2><span class="stereo-tag">L / R</span></div>
+          <div class="panel-heading rail-heading"><h2>Master bus</h2><span class="stereo-tag">L / R</span></div>
+          <canvas class="analog-meter" data-el="analog-meter" width="600" height="200" aria-label="Master true peak in dBTP"></canvas>
           <section class="meter-section stereo-section">
             <div class="instrument-title"><h3>STEREO FIELD</h3><span>M/S</span></div>
             <canvas data-el="scope" aria-label="Stereo goniometer"></canvas>
@@ -150,6 +151,14 @@ export function mountStudio(root: HTMLElement) {
         </aside>
       </div>
       <section class="panel timeline" aria-label="Arrangement" data-el="timeline"></section>
+      <section class="tone-strip" aria-label="Headphone tone generator">
+        <label><input data-el="tone-enabled" type="checkbox"> Binaural tones</label>
+        <label>Beat preset <select data-el="tone-preset"><option value="">Custom</option><option value="2">Delta · 2 Hz</option><option value="6">Theta · 6 Hz</option><option value="10" selected>Alpha · 10 Hz</option><option value="18">Beta · 18 Hz</option><option value="40">Gamma · 40 Hz</option></select></label>
+        <label>Beat difference (Hz) <input data-el="tone-diff" type="number" min="0" max="20000" step="any" value="10"></label>
+        <label>Carrier (Hz) <input data-el="tone-carrier" type="number" min="0" max="20000" step="any" value="200"></label>
+        <label>Level <input data-el="tone-level" type="range" min="-60" max="-12" value="-32" aria-label="Tone level in dBFS"></label>
+        <output data-el="tone-readout"></output>
+      </section>
       <footer class="status-line">
         <span data-el="status" role="status"><i></i> Ready to play</span>
         <span data-el="mode">Binaural stereo</span>
@@ -176,6 +185,26 @@ export function mountStudio(root: HTMLElement) {
     return root.querySelector<T>(`[data-el="${name}"]`)!
   }
 
+  const tone = project.tone = { enabled: false, carrier: 200, difference: 10, level: 10 ** (-32 / 20) }
+  const difference = element<HTMLInputElement>('tone-diff')
+  const carrier = element<HTMLInputElement>('tone-carrier')
+  const preset = element<HTMLSelectElement>('tone-preset')
+  function updateTone() {
+    if (!Number.isFinite(difference.valueAsNumber) || !Number.isFinite(carrier.valueAsNumber)) return
+    tone.difference = clamp(difference.valueAsNumber, 0, 20000)
+    tone.carrier = clamp(carrier.valueAsNumber, 0, 20000 - tone.difference)
+    carrier.value = String(tone.carrier)
+    difference.value = String(tone.difference)
+    const level = element<HTMLInputElement>('tone-level').valueAsNumber
+    tone.level = 10 ** (level / 20)
+    project.tone!.enabled = element<HTMLInputElement>('tone-enabled').checked
+    preset.value = [...preset.options].find(option => option.value && Number(option.value) === tone.difference)?.value ?? ''
+    element('tone-readout').textContent = `L ${tone.carrier} Hz · R ${tone.carrier + tone.difference} Hz · ${level} dBFS`
+  }
+  preset.addEventListener('change', () => { if (preset.value) difference.value = preset.value; updateTone() })
+  for (const control of [difference, carrier, element('tone-enabled')]) control.addEventListener('change', updateTone)
+  element('tone-level').addEventListener('input', updateTone)
+  updateTone()
   const viewport = element('viewport')
   const rack = element('rack')
   const gear = element('settings')
@@ -183,6 +212,7 @@ export function mountStudio(root: HTMLElement) {
   const file = element<HTMLInputElement>('file')
   const add = element<HTMLDetailsElement>('add')
   const toast = element('toast')
+  const needle = element<HTMLCanvasElement>('analog-meter').getContext('2d')
   const scope = new StereoScope(element('scope'))
   const scopeCorrelation = element('correlation')
   const scopePhase = element('phase')
@@ -234,6 +264,13 @@ export function mountStudio(root: HTMLElement) {
       if (!emitter) return
       const next = key === 'gain' ? 10 ** (value / 20) : key === 'doppler' || key === 'reflect' ? value / 100 : value
       emitter[key] = next
+      if (key === 'gain') {
+        const strip = rack.querySelector(`[data-slot="${emitter.slot}"] .strip-gain`)
+        if (strip) {
+          strip.querySelector('input')!.value = String(value)
+          strip.querySelector('output')!.value = `${value.toFixed(1)} dB`
+        }
+      }
       if (key === 'speed') timeline.refresh()
       syncAudio(true)
     },
@@ -442,6 +479,7 @@ export function mountStudio(root: HTMLElement) {
         <button class="emitter-select" type="button" title="Double-click to rename"><span class="channel-meter" aria-hidden="true"><i></i><b></b></span>
           <span class="emitter-meta"><strong></strong><small></small></span></button>
         <input class="rename-entry" type="text" maxlength="64" aria-label="Track name" hidden>
+        <label class="strip-gain"><input type="range" min="-48" max="12" step="0.1"><output></output></label>
         <div class="mix-buttons">
           <button data-mix="mute" type="button" aria-label="Mute" title="Mute">M</button>
           <button data-mix="solo" type="button" aria-label="Solo" title="Solo">S</button>
@@ -449,6 +487,18 @@ export function mountStudio(root: HTMLElement) {
         <span class="track-grip" draggable="true" aria-hidden="true" title="Drag to reorder">⠿</span>`
       channelMeters.set(emitter.slot, {
         fill: row.querySelector('.channel-meter i')!, peak: row.querySelector('.channel-meter b')!, level: 0, hold: 0,
+      })
+      const fader = row.querySelector<HTMLInputElement>('.strip-gain input')!
+      const gainOutput = row.querySelector<HTMLOutputElement>('.strip-gain output')!
+      fader.setAttribute('aria-label', `Gain for ${emitter.name} in decibels`)
+      const db = Math.max(-48, 20 * Math.log10(emitter.gain))
+      fader.value = String(db)
+      gainOutput.value = `${db.toFixed(1)} dB`
+      fader.addEventListener('input', () => {
+        emitter.gain = 10 ** (fader.valueAsNumber / 20)
+        gainOutput.value = `${fader.valueAsNumber.toFixed(1)} dB`
+        if (selectedSlot === emitter.slot) syncSettings()
+        syncAudio(true)
       })
       row.querySelector('strong')!.textContent = emitter.name
       row.querySelector('small')!.textContent = sourceName(emitter)
@@ -610,7 +660,7 @@ export function mountStudio(root: HTMLElement) {
 
   async function exportMix() {
     if (exporting) return
-    if (!project.emitters.some(emitter => emitter.source.kind !== 'mic')) {
+    if (!project.tone?.enabled && !project.emitters.some(emitter => emitter.source.kind !== 'mic')) {
       showToast('Add a synth or audio stem to export.')
       return
     }
@@ -924,6 +974,7 @@ export function mountStudio(root: HTMLElement) {
     scopePhase.style.left = `${50 + correlation * 50}%`
     scopePhase.classList.toggle('out-of-phase', correlation < -0.2)
     if (now - lastMeterTime > 40) {
+      if (needle) drawPeakNeedle(needle, hold)
       scopeCorrelation.textContent = `${correlation > 0.005 ? '+' : ''}${correlation.toFixed(2)}`
       scopeCorrelation.classList.toggle('amber', correlation < -0.2)
       readouts.moment.textContent = levelLabel(data.momentary)

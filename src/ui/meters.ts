@@ -159,3 +159,37 @@ export class PeakBar {
     return this.holdDb <= -65 ? -120 : this.holdDb
   }
 }
+
+/** Fixed 600 × 200 face, driven by the existing linked true-peak hold. */
+export function drawPeakNeedle(ctx: CanvasRenderingContext2D, decibels: number) {
+  ctx.clearRect(0, 0, 600, 200)
+  const x = 300, y = 261, radius = 203
+  const angle = (db: number) => -Math.PI / 2 + (Math.max(-48, Math.min(0, db)) + 24) / 24 * 0.91
+  ctx.textAlign = 'center'
+  ctx.font = 'bold 22px system-ui'
+  for (let db = -48; db <= 0; db += 3) {
+    const major = db % 12 === 0
+    const a = angle(db), dx = Math.cos(a), dy = Math.sin(a)
+    ctx.strokeStyle = ctx.fillStyle = db >= -6 ? '#8c2721' : '#322b20'
+    ctx.lineWidth = major ? 3 : 2
+    ctx.beginPath()
+    ctx.moveTo(x + dx * radius, y + dy * radius)
+    ctx.lineTo(x + dx * (radius - (major ? 12 : 6)), y + dy * (radius - (major ? 12 : 6)))
+    ctx.stroke()
+    if (major) ctx.fillText(String(db), x + dx * (radius + 24), y + dy * (radius + 24) + 7)
+  }
+  ctx.fillStyle = '#393125'
+  ctx.fillText('TRUE PEAK   ·   dBTP', x, 155)
+  const a = angle(decibels)
+  ctx.save()
+  ctx.beginPath()
+  ctx.rect(25, 12, 550, 166)
+  ctx.clip()
+  ctx.strokeStyle = '#9a3020'
+  ctx.lineWidth = 4
+  ctx.beginPath()
+  ctx.moveTo(x, y)
+  ctx.lineTo(x + Math.cos(a) * radius, y + Math.sin(a) * radius)
+  ctx.stroke()
+  ctx.restore()
+}
