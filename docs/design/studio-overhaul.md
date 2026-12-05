@@ -94,9 +94,10 @@ The timeline will later show full-length uploads, so do not style it around a fi
 | Phase | Owner | Output |
 |---|---|---|
 | K0 Kit | Codex | `kit.html` with type, knob, buttons, VU, panel finish, 3D room sample, and a full 1880x880 composite. No app files change. **Owner approves before K1.** |
-| M | Claude | Frame-time readout in the app and a baseline on today's build |
-| K1 Layout and console | Codex | New layout and hardware styling |
-| K2 Room | Codex | Holographic room, signature features, bloom, quality switch |
-| K3 Meters | Codex | VU needles and spectrum analyser from the existing analyser nodes |
+| M | Claude | Frame-time readout in the app (done 2026-12-05). Baseline read by the owner in Brave |
+| K1 App | Codex | Layout, hardware styling, VU needles and spectrum analyser on real audio, canvas text sizes, compact 1280x720 layout |
+| K2 Room | Codex | Holographic room, signature features, bloom, quality switch in the real `AcousticScene` |
+
+K0 was approved by the owner on 2026-12-05, including the olive-grey console colour.
 
 Audio fixes (full-length uploads, stereo, project saving, more formats) follow the visual work.

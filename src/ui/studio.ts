@@ -12,6 +12,7 @@ import { bandDecay, createDemo, createEmitter, emitterMotion, MAX_EMITTERS, posi
 import { AcousticScene, type CameraView } from '../viewport/AcousticScene'
 import { asDecibels, levelLabel, PeakBar, StereoScope } from './meters'
 import { Timeline } from './timeline'
+import { FrameStats, frameLabel } from './frame-stats'
 
 const viewModes = [['persp', 'PERSP'], ['top', 'TOP'], ['side', 'SIDE'], ['front', 'FRONT'], ['ears', 'EAR POV']] as const
 
@@ -121,6 +122,7 @@ export function mountStudio(root: HTMLElement) {
             <div class="meter-label"><span>REFLECTION RAYS</span><output class="amber" data-el="reflections">24</output></div>
             <div class="meter-label"><span>WORKLET LOAD</span><output data-el="load-value">0.0%</output></div>
             <div class="load-track"><i data-el="load-meter"></i></div>
+            <div class="meter-label" title="Frames per second and average main-thread draw time. Budget: 60 fps and under 12 ms."><span>FRAME TIME</span><output data-el="frame-time">—</output></div>
           </section>
           <section class="meter-section absorption">
             <div class="instrument-title"><h3>WALL ABSORPTION</h3><span>RT60</span></div>
@@ -266,7 +268,9 @@ export function mountStudio(root: HTMLElement) {
   const readouts = {
     reflections: element('reflections'), moment: element('momentary'), short: element('short'),
     load: element('load-value'), loadBar: element('load-meter'), truePeak: element('true-peak'), time: element('timecode'),
+    frame: element('frame-time'),
   }
+  const frameStats = new FrameStats()
 
   try {
     scene = new AcousticScene(viewport, project, {
@@ -751,6 +755,7 @@ export function mountStudio(root: HTMLElement) {
   }, { signal })
 
   function draw(now: number) {
+    const workStart = performance.now()
     const data = engine.read(project)
     if (data.ended && project.playing) {
       project.playing = false
@@ -780,6 +785,7 @@ export function mountStudio(root: HTMLElement) {
       meter.peak.style.bottom = `${100 * scale(meter.hold)}%`
       meter.peak.style.opacity = meter.hold > 0.002 ? '1' : '0'
     }
+    const frameInterval = previousFrame ? now - previousFrame : Infinity
     const dt = previousFrame ? clamp((now - previousFrame) * 0.001, 0, 0.1) : 1 / 60
     previousFrame = now
     const correlation = scope.draw(engine, project.playing, dt)
@@ -797,8 +803,12 @@ export function mountStudio(root: HTMLElement) {
       readouts.load.textContent = `${data.estimated && project.playing ? '~' : ''}${data.load.toFixed(1)}%`
       readouts.load.title = data.estimated ? 'Estimated from active voices and a local DSP benchmark' : 'Measured inside the audio worklet'
       readouts.loadBar.style.width = `${data.load}%`
+      readouts.frame.textContent = frameLabel(frameStats.summary())
       lastMeterTime = now
     }
+    // A gap over 250 ms means the tab was hidden; it is not a stutter worth reporting.
+    if (frameInterval > 250) frameStats.reset()
+    else frameStats.record(frameInterval, performance.now() - workStart)
     frame = requestAnimationFrame(draw)
   }
 
