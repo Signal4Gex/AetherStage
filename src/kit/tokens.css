@@ -1,0 +1,125 @@
+:root {
+  --ui-scale: 1;
+  --floor: max(15px, calc(15px * var(--ui-scale)));
+  --label: max(16px, calc(16px * var(--ui-scale)));
+  --heading: max(18px, calc(18px * var(--ui-scale)));
+  --value: max(20px, calc(20px * var(--ui-scale)));
+  --timecode: max(32px, calc(32px * var(--ui-scale)));
+  --brand: max(28px, calc(28px * var(--ui-scale)));
+  --sans: "IBM Plex Sans Condensed", sans-serif;
+  --mono: "IBM Plex Mono", monospace;
+
+  --ink: #f4f0e7;
+  --muted: #bfc2c2;
+  --readout: #ffca81;
+  --cyan: #00f5d4;
+  --violet: #7b61ff;
+  --amber: #ff9e00;
+  --blue: #57a7ff;
+  --cream: #ebcea1;
+  --meter-ink: #30271e;
+  --chassis: #242421;
+  --metal: #34342f;
+  --recess: #151817;
+  --glass: #060e15;
+  --line: #53524b;
+  --source-color: var(--cyan);
+  color-scheme: dark;
+}
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; min-height: 100%; }
+body { background: #121310; color: var(--ink); font: 600 var(--label)/1.18 var(--sans); }
+h1, h2, h3, p, dl, dd { margin: 0; }
+h2, h3 { font-size: var(--heading); font-weight: 700; }
+button, input, summary { font: inherit; }
+button, summary, a { -webkit-tap-highlight-color: transparent; }
+button, summary {
+  min-height: 36px;
+  color: var(--ink);
+  border: 1px solid #1a1b17;
+  border-top-color: #68665c;
+  border-radius: 3px;
+  background: linear-gradient(#44433b, #292a25);
+  box-shadow: inset 0 1px #ffffff10, 0 2px 2px #0008;
+  padding: 0 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+button:hover, summary:hover { background: linear-gradient(#4c4c43, #34342d); }
+button:active, button[aria-pressed="true"], button[aria-current="true"] {
+  color: var(--ink);
+  background: linear-gradient(#171d1a, #2b3931);
+  border-top-color: #111713;
+  box-shadow: inset 0 2px 4px #0009, 0 1px #ffffff24;
+}
+button:disabled { color: var(--muted); background: #292a26; cursor: default; box-shadow: inset 0 1px 3px #0007; }
+:focus-visible, .focus-sample { outline: 2px solid var(--cream); outline-offset: 3px; z-index: 6; }
+input { min-width: 0; color: var(--ink); background: var(--recess); border: 1px solid var(--line); }
+a { color: var(--ink); }
+small, kbd, .type-floor { font-size: var(--floor); }
+.type-label { font-size: var(--label); }
+.mono, output, time, kbd { font-family: var(--mono); font-weight: 500; }
+.lit { position: relative; }
+.lit::before {
+  content: "";
+  display: inline-block;
+  vertical-align: .11em;
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  border-radius: 1px;
+  background: #787973;
+  box-shadow: inset 0 1px 2px #000b;
+}
+.lit[aria-pressed=true]::before { background: var(--cyan); box-shadow: 0 0 6px #00f5d477; }
+.metal {
+  background:
+    repeating-linear-gradient(0deg, #15151114 0 1px, transparent 1px 2px, #ebe5d205 2px 3px, transparent 3px 5px),
+    linear-gradient(163deg, #383831 0%, #292923 34%, #242420 76%, #2c2b25 100%);
+  border: 1px solid #151510;
+  box-shadow: inset 0 1px #8b877355, inset 1px 0 #ffffff12, inset 0 -2px #0007, 0 3px 4px #0007;
+}
+.screw {
+  position: relative;
+  display: block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: linear-gradient(145deg, #76766b, #393932 48%, #242521 49%, #52534a);
+  box-shadow: 0 1px 2px #000, inset 0 1px #ffffff42;
+}
+.screw::after { content: ""; position: absolute; inset: 4px 2px; background: #151510; transform: rotate(-34deg); }
+
+.knob { grid-template-rows: 60px auto 36px; gap: 0; --knob-color: var(--source-color); }
+.knob .dial { width: 60px; height: 60px; }
+.dial svg { filter: drop-shadow(0 2px 2px #000a); }
+.dial .dial-track { stroke: #131613; stroke-width: 3.2; }
+.dial .dial-arc { stroke-width: 2.4; }
+.dial .dial-ticks { stroke: #a2a592; stroke-width: .75; }
+.dial .dial-face { fill: url("#kit-dial-finish"); stroke: #777568; stroke-width: .7; }
+.dial .dial-needle { stroke: var(--ink); stroke-width: 1.9; }
+.knob .knob-label { font: 600 var(--label)/1.2 var(--sans); color: var(--ink); }
+.knob .knob-value, .knob .knob-entry {
+  width: 100%; height: 36px; padding: 0 3px; color: var(--readout);
+  border: 1px solid #292c26; background: var(--recess); font: 500 var(--value)/1 var(--mono);
+}
+.knob .knob-value:hover { border-color: #797367; }
+.knob .knob-entry { border-color: var(--cream); }
+.knob.knob-compact { grid-template: auto auto / 40px auto; column-gap: 4px; }
+.knob.knob-compact .dial { width: 40px; height: 40px; }
+.knob.knob-compact .knob-value, .knob.knob-compact .knob-entry { width: 53px; }
+.switch-bank button { height: 36px; padding: 0 9px; color: var(--ink); font: 600 var(--label)/1 var(--sans); letter-spacing: .015em; }
+.switch-bank button[aria-pressed=true]::after { height: 2px; background: var(--source-color); box-shadow: 0 0 5px color-mix(in srgb, var(--source-color) 50%, transparent); }
+.number-pill button, .number-pill input { height: 36px; padding: 0 6px; color: var(--readout); font: 500 var(--value)/1 var(--mono); background: var(--recess); border: 1px solid #484940; }
+.number-pill input { border-color: var(--cream); }
+.dial-definitions { position: absolute; width: 0; height: 0; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; }
+}
+.kit-tooltip {
+  position: fixed; z-index: 30; max-width: 310px; padding: 6px 9px;
+  color: var(--ink); background: #1a211d; border: 1px solid #8b8c75; box-shadow: 0 4px 10px #0008;
+  font-size: var(--label); pointer-events: none;
+}
