@@ -8,6 +8,10 @@ AetherStage is a local, zero-cost, browser-native 6-DoF spatial audio studio and
 
 The working tree contains both completed builds. The original four phases delivered the acoustic engine, real-time DSP, offline WAV export, Three.js viewport, and four-emitter demo. The follow-up six-layer redesign turned that application into an edge-to-edge 2031 spatial mastering console. Keep the current interface and audio behavior as the baseline for the next request.
 
+## Current direction (2026-12-05, overrides anything below)
+
+The owner is overhauling the interface. `docs/design/studio-overhaul.md` is the authority on look, layout and text sizes. Wherever this handoff says to keep the current interface, its dense layout or its small type, ignore that. The audio behaviour remains the tested baseline.
+
 ## Read This First
 
 - Read `AGENTS.md` and `SPEC.md` completely when source access is available. `AGENTS.md` defines engineering invariants and phase gates. `SPEC.md` describes the original product. This handoff records the later console workflow and exactly where the current implementation differs in scope from the original design brief.
