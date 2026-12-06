@@ -26,13 +26,25 @@ function waveform(audio: AudioBuffer) {
   return levels
 }
 
+/** Splits a song into mid (placed in the room) and, for stereo files, side (kept as width). */
 export function toClip(slot: number, stem: Stem): Clip {
   const audio = stem.audio
+  const clean = (x: number) => Number.isFinite(x) ? x : 0
   const pcm = new Float32Array(audio.length)
+  if (audio.numberOfChannels === 2) {
+    const left = audio.getChannelData(0)
+    const right = audio.getChannelData(1)
+    const side = new Float32Array(audio.length)
+    for (let i = 0; i < pcm.length; i++) {
+      pcm[i] = 0.5 * (clean(left[i]) + clean(right[i]))
+      side[i] = 0.5 * (clean(left[i]) - clean(right[i]))
+    }
+    return { slot, pcm, side, sampleRate: audio.sampleRate }
+  }
   const weight = 1 / audio.numberOfChannels
   for (let channel = 0; channel < audio.numberOfChannels; channel++) {
     const samples = audio.getChannelData(channel)
-    for (let i = 0; i < pcm.length; i++) pcm[i] += weight * (Number.isFinite(samples[i]) ? samples[i] : 0)
+    for (let i = 0; i < pcm.length; i++) pcm[i] += weight * clean(samples[i])
   }
   return { slot, pcm, sampleRate: audio.sampleRate }
 }
@@ -75,7 +87,7 @@ export class AudioEngine {
   async unlock(project: Project) {
     if (this.disposed) throw new Error('This audio engine is closed.')
     if (!this.context || this.context.state === 'closed') {
-      this.context = new AudioContext({ latencyHint: 'interactive' })
+      this.context = new AudioContext({ latencyHint: 'interactive', sampleRate: 48_000 })
     }
     const context = this.context
     const resume = context.state === 'running' ? Promise.resolve() : context.resume()
@@ -149,12 +161,13 @@ export class AudioEngine {
   private sendClip(slot: number, stem: Stem) {
     if (!this.processor) return
     const clip = toClip(slot, stem)
-    this.post({ type: 'clip', clip }, [clip.pcm.buffer])
+    this.post({ type: 'clip', clip }, clip.side ? [clip.pcm.buffer, clip.side.buffer] : [clip.pcm.buffer])
   }
 
   async decode(file: File): Promise<Stem> {
     if (!AUDIO_FILE.test(file.name)) throw new Error('Choose a WAV, MP3, M4A, AAC, OGG, OPUS, WEBM or FLAC file.')
-    this.decodeContext ??= new OfflineAudioContext(1, 1, 48_000)
+    // Decode at the studio rate (2 channels so stereo files keep both sides) so playback never resamples on the fly.
+    this.decodeContext ??= new OfflineAudioContext(2, 1, 48_000)
     let audio: AudioBuffer
     try {
       audio = await this.decodeContext.decodeAudioData(await file.arrayBuffer())

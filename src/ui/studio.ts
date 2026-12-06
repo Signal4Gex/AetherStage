@@ -67,7 +67,7 @@ export function mountStudio(root: HTMLElement) {
         </div>
         <div class="rack-list" data-el="rack"></div>
         <p class="empty-rack" data-el="empty" hidden>Add a synth, audio stem, or microphone to the room.</p>
-        <button class="import-zone" data-el="import"><strong>IMPORT STEMS</strong><small>MP3 · WAV · M4A · FLAC · OGG · OPUS</small></button>
+        <button class="import-zone" data-el="import"><strong>IMPORT STEMS</strong><small>MP3 · WAV · FLAC · M4A · OGG</small></button>
         ${screw}
       </section>
       <section class="panel viewport-panel" aria-label="Acoustic viewport">

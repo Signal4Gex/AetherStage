@@ -26,7 +26,30 @@ export class DelayLine {
     return a + (delay - whole) * (b - a)
   }
 
+  /**
+   * Four-point Catmull-Rom read for the direct path: much flatter treble than linear interpolation when the delay
+   * is fractional (moving sources, ITD). Falls back to linear where the newer neighbour does not exist yet.
+   */
+  readCubic(delay: number) {
+    const whole = Math.floor(delay)
+    if (whole < 1 || whole + 2 >= this.valid) return this.read(delay)
+    const i = (this.index - 1 - whole) & this.mask
+    const newer = this.buffer[(i + 1) & this.mask]
+    const x0 = this.buffer[i]
+    const x1 = this.buffer[(i - 1) & this.mask]
+    const x2 = this.buffer[(i - 2) & this.mask]
+    return cubic(newer, x0, x1, x2, delay - whole)
+  }
+
   reset() { this.valid = 0 }
+}
+
+/** Catmull-Rom interpolation between x0 and x1 at fraction t, using the outer neighbours. */
+export function cubic(before: number, x0: number, x1: number, after: number, t: number) {
+  const c1 = 0.5 * (x1 - before)
+  const c2 = before - 2.5 * x0 + 2 * x1 - 0.5 * after
+  const c3 = 0.5 * (after - before) + 1.5 * (x0 - x1)
+  return ((c3 * t + c2) * t + c1) * t + x0
 }
 
 type Filter = 'lowpass' | 'highpass' | 'bandpass' | 'highshelf' | 'peak'

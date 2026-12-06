@@ -1,4 +1,4 @@
-import { Biquad, DelayLine, smoothing } from './dsp'
+import { Biquad, cubic, DelayLine, smoothing } from './dsp'
 import { FdnReverb } from './fdn-reverb'
 import { StereoTruePeak } from './true-peak'
 import { Loudness } from './loudness'
@@ -6,9 +6,15 @@ import { CONTROL_SIZE, INACTIVE, Master, MIC, REPORT_ENDED, REPORT_TRUE_PEAK_L, 
 import { Synthesizer } from './synthesizers'
 import { MAX_EMITTERS } from '../studio/project'
 
+/** Master limiter ceiling: -1 dBFS leaves headroom for MP3 encoding and intersample peaks. */
+export const LIMIT_CEILING = 10 ** (-1 / 20)
+
 export interface Clip {
   slot: number
+  /** Mono sum (mid) of the song; this is what is placed in the room. */
   pcm: Float32Array
+  /** Stereo difference (side) of a stereo song, kept so uploads stay wide; absent for mono files. */
+  side?: Float32Array
   sampleRate: number
 }
 
@@ -19,6 +25,10 @@ class SpatialVoice {
   private readonly ear: DelayLine
   private readonly synth: Synthesizer
   private readonly air = new Biquad()
+  // The side channel follows the mid through its own delay and air filter so the two stay aligned under Doppler.
+  private readonly sideLine: DelayLine
+  private readonly sideAir = new Biquad()
+  private sideSample = 0
   private readonly shelfL = new Biquad()
   private readonly shelfR = new Biquad()
   private readonly pinna = new Biquad()
@@ -55,6 +65,7 @@ class SpatialVoice {
   constructor(private readonly rate: number, slot: number, private readonly meters: boolean) {
     this.source = new DelayLine(rate * 0.5)
     this.ear = new DelayLine(rate * 0.001)
+    this.sideLine = new DelayLine(rate * 0.5)
     this.synth = new Synthesizer(rate, 0x315fba71 ^ ((slot + 1) * 82597))
     this.smooth = smoothing(0.015, rate)
     this.filterSmooth = smoothing(0.035, rate)
@@ -86,6 +97,7 @@ class SpatialVoice {
     this.notchDb += slew * (data[offset + Voice.NotchDb] - this.notchDb)
     this.peak += slew * (data[offset + Voice.Peak] - this.peak)
     this.air.tune('lowpass', this.rate, this.cutoff, Math.SQRT1_2)
+    this.sideAir.tune('lowpass', this.rate, this.cutoff, Math.SQRT1_2)
     this.shelfL.tune('highshelf', this.rate, 1500, Math.SQRT1_2, this.shelfLDb)
     this.shelfR.tune('highshelf', this.rate, 1500, Math.SQRT1_2, this.shelfRDb)
     this.pinna.tune('peak', this.rate, this.notch, 3.5, this.notchDb)
@@ -107,7 +119,9 @@ class SpatialVoice {
     }
   }
 
+  /** Reads mid (returned) and side (into sideSample) at the transport position with cubic interpolation. */
   private readClip(seconds: number, loopSeconds: number) {
+    this.sideSample = 0
     const clip = this.clip
     if (!clip) return 0
     const frame = seconds * clip.sampleRate
@@ -115,8 +129,11 @@ class SpatialVoice {
     const samples = clip.pcm
     if (index >= samples.length) return 0
     const fadeFrames = clip.sampleRate * 0.008
-    const fade = Math.min(1, frame / fadeFrames, (Math.min(samples.length, loopSeconds * clip.sampleRate) - frame) / fadeFrames)
-    return Math.max(0, fade) * (samples[index] + (frame - index) * ((samples[index + 1] ?? 0) - samples[index]))
+    const fade = Math.max(0, Math.min(1, frame / fadeFrames, (Math.min(samples.length, loopSeconds * clip.sampleRate) - frame) / fadeFrames))
+    const t = frame - index
+    const side = clip.side
+    if (side) this.sideSample = fade * cubic(side[index - 1] ?? 0, side[index], side[index + 1] ?? 0, side[index + 2] ?? 0, t)
+    return fade * cubic(samples[index - 1] ?? 0, samples[index], samples[index + 1] ?? 0, samples[index + 2] ?? 0, t)
   }
 
   tick(playing: boolean, beat: number, seconds: number, loopSeconds: number, mic: number) {
@@ -140,16 +157,22 @@ class SpatialVoice {
       return
     }
     this.source.write(sample * this.gain)
+    this.sideLine.write(this.sideSample * this.gain)
     this.ratio += this.smooth * (this.targetRatio - this.ratio)
     // Moving the read head by 1-ratio changes pitch. A slow bounded servo follows geometric path length.
     const correction = 0.0012 * (this.targetDelay - this.delay)
     const velocity = Math.max(-1, Math.min(0.5, 1 - this.ratio + correction))
     this.delay = Math.max(0, Math.min(this.rate * 0.49, this.delay + velocity))
-    const direct = this.source.read(this.delay) * this.directGain
+    const direct = this.source.readCubic(this.delay) * this.directGain
     this.ear.write(this.presence.tick(this.pinna.tick(this.air.tick(direct))))
     this.itd += this.smooth * (this.targetItd - this.itd)
-    let left = this.shelfL.tick(this.ear.read(Math.max(0, this.itd)))
-    let right = this.shelfR.tick(this.ear.read(Math.max(0, -this.itd)))
+    let left = this.shelfL.tick(this.ear.readCubic(Math.max(0, this.itd)))
+    let right = this.shelfR.tick(this.ear.readCubic(Math.max(0, -this.itd)))
+    if (this.kind === STEM) {
+      const side = this.sideAir.tick(this.sideLine.readCubic(this.delay) * this.directGain)
+      left += side
+      right -= side
+    }
     const width = spread * this.gain * this.directGain * 0.075
     left += width
     right -= width
@@ -179,6 +202,9 @@ class SpatialVoice {
   reset() {
     this.source.reset()
     this.ear.reset()
+    this.sideLine.reset()
+    this.sideAir.reset()
+    this.sideSample = 0
     this.synth.reset()
     this.air.reset()
     this.pinna.reset()
@@ -199,6 +225,9 @@ export class SpatialMixer {
   private readonly loudness: Loudness | undefined
   private readonly truePeak: StereoTruePeak | undefined
   private readonly fadeCoefficient: number
+  // Linked stereo peak limiter: instant attack, smooth release, -1 dBFS ceiling. Replaces a waveshaping knee.
+  private limit = 1
+  private readonly release: number
   private toneGain = 0
   private toneTarget = 0
   private phaseL = 0
@@ -228,6 +257,7 @@ export class SpatialMixer {
     this.loudness = meters ? new Loudness(rate) : undefined
     this.truePeak = meters ? new StereoTruePeak() : undefined
     this.fadeCoefficient = smoothing(0.012, rate)
+    this.release = smoothing(0.08, rate)
   }
 
   /** Position of the stem read head within the loop, in seconds. */
@@ -323,14 +353,11 @@ export class SpatialMixer {
       this.masterGain += this.fadeCoefficient * (Number(playing || includeTail) - this.masterGain)
       l = (l + this.wet * this.reverb.left) * this.masterGain
       r = (r + this.wet * this.reverb.right) * this.masterGain
-      // A linked, instantaneous soft knee preserves stereo balance at overload.
       const peak = Math.max(Math.abs(l), Math.abs(r))
-      if (peak > 0.8) {
-        const delta = peak - 0.8
-        const scale = (0.8 + delta / (1 + 5 * delta)) / peak
-        l *= scale
-        r *= scale
-      }
+      const needed = peak > LIMIT_CEILING ? LIMIT_CEILING / peak : 1
+      this.limit = Math.min(needed, this.limit + this.release * (1 - this.limit))
+      l *= this.limit
+      r *= this.limit
       left[frame] = l
       right[frame] = r
       this.loudness?.tick(l, r)
