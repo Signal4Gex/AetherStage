@@ -12,7 +12,7 @@ function stemProject(material: Project['material'] = 'foam') {
   project.material = material
   project.playing = true
   project.bars = 64
-  const emitter = createEmitter(project, 'Song', { kind: 'stem', stem: { audio: { duration: 60 } as AudioBuffer, peaks: [] } })
+  const emitter = createEmitter(project, 'Song', { kind: 'stem', stem: { audio: { duration: 60 } as AudioBuffer, peaks: [], bpm: project.bpm } })
   emitter.center = { x: 0, y: 1.65, z: 1.1 - 1.5 }
   emitter.gain = 1
   project.emitters.push(emitter)
@@ -22,7 +22,7 @@ function stemProject(material: Project['material'] = 'foam') {
 /** Renders `seconds` of a mono clip through the full mixer and returns the left and right outputs. */
 function render(project: Project, pcm: Float32Array, seconds: number, side?: Float32Array) {
   const mixer = new SpatialMixer(RATE, false)
-  mixer.install({ slot: project.emitters[0].slot, pcm, side, sampleRate: RATE })
+  mixer.install({ slot: project.emitters[0].slot, pcm, side, sampleRate: RATE, bpm: project.bpm })
   const data = emptyControl()
   const frames = Math.floor(seconds * RATE / BLOCK) * BLOCK
   const left = new Float32Array(frames)

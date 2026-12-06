@@ -2,6 +2,7 @@ import { clamp, type Vec3 } from '../acoustics/raytracer'
 import { MAX_EMITTERS, type Emitter, type Project, type Stem } from '../studio/project'
 import { CONTROL_SIZE, packScene, REPORT_ENDED, REPORT_SIZE, REPORT_TRUE_PEAK_L, REPORT_TRUE_PEAK_R } from './parameters'
 import type { Clip } from './spatial-mixer'
+import type { MipReply, MipRequest } from './mipmap.worker'
 import { FloatRing } from './transport'
 import { createProcessor, loadProcessor, type FromProcessor, type ToProcessor } from './wiring'
 
@@ -27,8 +28,7 @@ function waveform(audio: AudioBuffer) {
 }
 
 /** Splits a song into mid (placed in the room) and, for stereo files, side (kept as width). */
-export function toClip(slot: number, stem: Stem): Clip {
-  const audio = stem.audio
+export function midSide(audio: AudioBuffer): { pcm: Float32Array; side?: Float32Array } {
   const clean = (x: number) => Number.isFinite(x) ? x : 0
   const pcm = new Float32Array(audio.length)
   if (audio.numberOfChannels === 2) {
@@ -39,14 +39,46 @@ export function toClip(slot: number, stem: Stem): Clip {
       pcm[i] = 0.5 * (clean(left[i]) + clean(right[i]))
       side[i] = 0.5 * (clean(left[i]) - clean(right[i]))
     }
-    return { slot, pcm, side, sampleRate: audio.sampleRate }
+    return { pcm, side }
   }
   const weight = 1 / audio.numberOfChannels
   for (let channel = 0; channel < audio.numberOfChannels; channel++) {
     const samples = audio.getChannelData(channel)
     for (let i = 0; i < pcm.length; i++) pcm[i] += weight * clean(samples[i])
   }
-  return { slot, pcm, sampleRate: audio.sampleRate }
+  return { pcm }
+}
+
+/** Builds a fresh clip (its buffers get transferred to the audio thread, so the stem's own copies are cloned). */
+export function toClip(slot: number, stem: Stem): Clip {
+  const { pcm, side } = midSide(stem.audio)
+  const copy = (levels?: Float32Array[]) => levels?.map(level => level.slice())
+  return { slot, pcm, side, sampleRate: stem.audio.sampleRate, bpm: stem.bpm, mips: copy(stem.mips?.mid), sideMips: copy(stem.mips?.side) }
+}
+
+/** Builds a song's varispeed mipmaps in a worker (about a second of filtering per stereo 5-minute song). */
+function buildMips(audio: AudioBuffer): Promise<Stem['mips']> {
+  return new Promise(resolve => {
+    let worker: Worker
+    try {
+      worker = new Worker(new URL('./mipmap.worker.ts', import.meta.url), { type: 'module' })
+    } catch {
+      resolve(undefined)
+      return
+    }
+    const done = (mips: Stem['mips']) => { worker.terminate(); resolve(mips) }
+    worker.onmessage = ({ data }: MessageEvent<MipReply>) => done(data)
+    // Without mipmaps the song still plays; it only loses aliasing protection above 1.3x speed.
+    worker.onerror = () => done(undefined)
+    const { pcm, side } = midSide(audio)
+    const request: MipRequest = { mid: pcm, side }
+    worker.postMessage(request, side ? [pcm.buffer, side.buffer] : [pcm.buffer])
+  })
+}
+
+/** Every buffer a clip owns, for zero-copy transfer to the audio thread. */
+export function clipBuffers(clip: Clip): Transferable[] {
+  return [clip.pcm, clip.side, ...clip.mips ?? [], ...clip.sideMips ?? []].flatMap(x => x ? [x.buffer as ArrayBuffer] : [])
 }
 
 /** Extensions offered for upload; decodeAudioData decides (builds without AAC reject M4A/AAC with a toast). */
@@ -161,10 +193,11 @@ export class AudioEngine {
   private sendClip(slot: number, stem: Stem) {
     if (!this.processor) return
     const clip = toClip(slot, stem)
-    this.post({ type: 'clip', clip }, clip.side ? [clip.pcm.buffer, clip.side.buffer] : [clip.pcm.buffer])
+    this.post({ type: 'clip', clip }, clipBuffers(clip))
   }
 
-  async decode(file: File): Promise<Stem> {
+  /** Decodes a song; the caller stamps the project tempo onto it as the song's own BPM. */
+  async decode(file: File): Promise<Omit<Stem, 'bpm'>> {
     if (!AUDIO_FILE.test(file.name)) throw new Error('Choose a WAV, MP3, M4A, AAC, OGG, OPUS, WEBM or FLAC file.')
     // Decode at the studio rate (2 channels so stereo files keep both sides) so playback never resamples on the fly.
     this.decodeContext ??= new OfflineAudioContext(2, 1, 48_000)
@@ -174,7 +207,7 @@ export class AudioEngine {
     } catch {
       throw new Error(`This browser could not decode “${file.name}”.`)
     }
-    return { audio, peaks: waveform(audio) }
+    return { audio, peaks: waveform(audio), mips: await buildMips(audio) }
   }
 
   installStem(slot: number, stem: Stem) {

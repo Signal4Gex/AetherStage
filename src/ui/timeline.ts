@@ -144,7 +144,7 @@ export class Timeline {
 
   private levels(emitter: Emitter, beats: number) {
     if (emitter.source.kind === 'stem') {
-      const duration = emitter.source.stem.audio.duration * this.project.bpm / 60
+      const duration = emitter.source.stem.audio.duration * emitter.source.stem.bpm / 60
       return { levels: emitter.source.stem.peaks, duration, repeat: false, boost: 1.4 }
     }
     if (emitter.source.kind === 'mic') {

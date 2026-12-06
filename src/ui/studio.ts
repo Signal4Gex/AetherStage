@@ -36,7 +36,7 @@ export function mountStudio(root: HTMLElement) {
         <button class="loop-switch hw lit" data-el="loop" aria-label="Loop playback" aria-pressed="true">LOOP</button>
       </div>
       <div class="transport-digits">
-        <div data-el="tempo"></div>
+        <div data-el="tempo" title="Tempo. Songs play at their own speed at the BPM they were added at and speed up or slow down with it, pitch included, like a turntable."></div>
         <div class="digit time-digit"><small>BAR : BEAT : 16TH</small><output data-el="timecode">01:01:01</output></div>
         <div class="digit format-digit"><output data-el="rate">48.0 kHz</output><small>BINAURAL HRTF</small></div>
       </div>
@@ -292,7 +292,6 @@ export function mountStudio(root: HTMLElement) {
     label: 'BPM', min: 60, max: 180, step: 1, initial: project.bpm, compact: true,
     onChange: value => {
       project.bpm = value
-      fitStems()
       timeline.refresh()
       syncAudio(true)
     },
@@ -591,7 +590,7 @@ export function mountStudio(root: HTMLElement) {
     for (const file of files) {
       try {
         if (project.emitters.length >= MAX_EMITTERS) throw new Error(`The room supports up to ${MAX_EMITTERS} emitters.`)
-        const stem = await engine.decode(file)
+        const stem = { ...await engine.decode(file), bpm: project.bpm }
         if (disposed) return
         const emitter = createEmitter(project, file.name.replace(/\.[^.]+$/, ''), { kind: 'stem', stem })
         // Songs arrive already mixed and mastered: start them at unity rather than the synth level.

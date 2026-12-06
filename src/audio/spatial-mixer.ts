@@ -16,6 +16,35 @@ export interface Clip {
   /** Stereo difference (side) of a stereo song, kept so uploads stay wide; absent for mono files. */
   side?: Float32Array
   sampleRate: number
+  /** Tempo the song plays at its own speed; at other tempos it varispeeds (pitch follows, like a turntable). */
+  bpm: number
+  /** Anti-aliased half- and quarter-rate copies of pcm / side (dsp.halfRate), read when the song plays fast. */
+  mips?: Float32Array[]
+  sideMips?: Float32Array[]
+}
+
+/** Varispeed ratios where reading crossfades to the next coarser mipmap (over MIP_FADE) to stop treble aliasing. */
+const MIP_START = [1.3, 2.1]
+const MIP_FADE = 0.2
+
+function readAt(samples: Float32Array, frame: number) {
+  const index = Math.floor(frame)
+  return cubic(samples[index - 1] ?? 0, samples[index] ?? 0, samples[index + 1] ?? 0, samples[index + 2] ?? 0, frame - index)
+}
+
+/** Reads a clip channel at a full-rate frame and playback speed, blending mipmap levels as speed rises. */
+function readMip(samples: Float32Array, mips: Float32Array[] | undefined, frame: number, speed: number) {
+  let level = 0
+  let blend = 0
+  for (let i = 0; i < MIP_START.length && mips && i < mips.length; i++) {
+    if (speed <= MIP_START[i]) break
+    level = i
+    blend = Math.min(1, (speed - MIP_START[i]) / MIP_FADE)
+    if (blend === 1) { level = i + 1; blend = 0 }
+  }
+  const fine = level === 0 ? readAt(samples, frame) : readAt(mips![level - 1], frame / 2 ** level)
+  if (blend === 0) return fine
+  return fine + blend * (readAt(mips![level], frame / 2 ** (level + 1)) - fine)
 }
 
 type Inputs = readonly (readonly Float32Array[])[]
@@ -120,29 +149,30 @@ class SpatialVoice {
   }
 
   /** Reads mid (returned) and side (into sideSample) at the transport position with cubic interpolation. */
-  private readClip(seconds: number, loopSeconds: number) {
+  private readClip(loopBeat: number, loopBeats: number, bpm: number) {
     this.sideSample = 0
     const clip = this.clip
     if (!clip) return 0
+    // Position comes from the beat, so the song can never drift from the grid or the playhead.
+    const seconds = loopBeat * 60 / clip.bpm
+    const loopSeconds = loopBeats * 60 / clip.bpm
     const frame = seconds * clip.sampleRate
-    const index = Math.floor(frame)
     const samples = clip.pcm
-    if (index >= samples.length) return 0
+    if (frame >= samples.length) return 0
     const fadeFrames = clip.sampleRate * 0.008
     const fade = Math.max(0, Math.min(1, frame / fadeFrames, (Math.min(samples.length, loopSeconds * clip.sampleRate) - frame) / fadeFrames))
-    const t = frame - index
-    const side = clip.side
-    if (side) this.sideSample = fade * cubic(side[index - 1] ?? 0, side[index], side[index + 1] ?? 0, side[index + 2] ?? 0, t)
-    return fade * cubic(samples[index - 1] ?? 0, samples[index], samples[index + 1] ?? 0, samples[index + 2] ?? 0, t)
+    const speed = bpm / clip.bpm
+    if (clip.side) this.sideSample = fade * readMip(clip.side, clip.sideMips, frame, speed)
+    return fade * readMip(samples, clip.mips, frame, speed)
   }
 
-  tick(playing: boolean, beat: number, seconds: number, loopSeconds: number, mic: number) {
+  tick(playing: boolean, beat: number, loopBeats: number, mic: number, bpm: number) {
     this.left = this.right = this.wet = 0
     if (this.kind === INACTIVE) return
     let sample = 0
     let spread = 0
     if (playing) {
-      if (this.kind === STEM) sample = this.readClip(seconds, loopSeconds)
+      if (this.kind === STEM) sample = this.readClip(beat, loopBeats, bpm)
       else if (this.kind === MIC) sample = Number.isFinite(mic) ? mic : 0
       else {
         sample = this.synth.tick(this.kind, beat)
@@ -254,13 +284,13 @@ export class SpatialMixer {
   private bpmStep = 0
   private bpm = 110
   private loopBeats = 32
-  private loopSeconds = 0
   private loop = true
   private finishBeat = Infinity
   private playing = false
   private epoch = -1
-  // Stems read from a transport clock in seconds, so a tempo change moves the grid, not the audio.
-  private seconds = 0
+  // Tempo glides over ~30 ms so dragging the BPM knob bends pitch smoothly instead of in block-sized steps.
+  private bpmTarget = 0
+  private readonly tempoSlew: number
   private masterGain = 0
   private wet = 0
   private targetWet = 0
@@ -275,15 +305,13 @@ export class SpatialMixer {
     this.truePeak = meters ? new StereoTruePeak() : undefined
     this.fadeCoefficient = smoothing(0.012, rate)
     this.release = smoothing(0.25, rate)
+    this.tempoSlew = smoothing(0.03, rate)
     this.attack = smoothing(0.0004, rate)
     this.holdFrames = Math.round(0.025 * rate)
     const look = Math.round(0.002 * rate)
     this.lookL = new Float32Array(look)
     this.lookR = new Float32Array(look)
   }
-
-  /** Position of the stem read head within the loop, in seconds. */
-  get transportSeconds() { return this.seconds }
 
   install(clip: Clip) { this.voices[clip.slot].clip = clip }
   clear(slot: number) {
@@ -333,7 +361,8 @@ export class SpatialMixer {
     }
     this.playing = data[offset + Master.Playing] === 1
     this.bpm = data[offset + Master.Bpm]
-    this.bpmStep = this.bpm / (60 * this.rate)
+    this.bpmTarget = this.bpm / (60 * this.rate)
+    if (reset || this.bpmStep === 0) this.bpmStep = this.bpmTarget
     const length = data[offset + Master.Beats]
     const loop = data[offset + Master.Loop] === 1
     if (reset || loop !== this.loop || length !== this.loopBeats) {
@@ -341,8 +370,6 @@ export class SpatialMixer {
     }
     this.loop = loop
     this.loopBeats = length
-    this.loopSeconds = this.loopBeats * 60 / this.bpm
-    if (reset) this.seconds = (this.beat % this.loopBeats) * 60 / this.bpm
     this.targetWet = data[offset + Master.Wet]
     this.reverb.configure(data[offset + Master.Scale], data[offset + Master.Low], data[offset + Master.High])
     this.count = 0
@@ -376,19 +403,18 @@ export class SpatialMixer {
       }
       let wet = 0
       const loopBeat = this.beat % this.loopBeats
-      const seconds = this.seconds
+      const bpm = this.bpmStep * 60 * this.rate
       for (let i = 0; i < this.count; i++) {
         const voice = this.active[i]
         const mic = voice.kind === MIC ? inputs[this.slots[i]]?.[0]?.[frame] ?? 0 : 0
-        voice.tick(playing, loopBeat, seconds, this.loopSeconds, mic)
+        voice.tick(playing, loopBeat, this.loopBeats, mic, bpm)
         l += voice.left
         r += voice.right
         wet += voice.wet
       }
       if (playing) {
+        this.bpmStep += this.tempoSlew * (this.bpmTarget - this.bpmStep)
         this.beat = Math.min(this.finishBeat, this.beat + this.bpmStep)
-        const next = this.beat % this.loopBeats
-        this.seconds = next < loopBeat ? next * 60 / this.bpm : this.seconds + 1 / this.rate
       }
       this.reverb.tick(wet)
       this.wet += this.fadeCoefficient * (this.targetWet - this.wet)

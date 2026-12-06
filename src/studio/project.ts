@@ -8,6 +8,10 @@ export const MAX_EMITTERS = 12
 export interface Stem {
   audio: AudioBuffer
   peaks: readonly Float32Array[]
+  /** Project tempo when the song was added: it plays at its own speed at this BPM and varispeeds with the tempo. */
+  bpm: number
+  /** Anti-aliased half- and quarter-rate copies of the mid (and side) channel for fast varispeed; built in a worker. */
+  mips?: { mid: Float32Array[]; side?: Float32Array[] }
 }
 
 export type EmitterSource =
@@ -50,13 +54,13 @@ export interface Project {
 /** Longest arrangement the timeline offers: 512 bars is 34 minutes at 60 BPM. */
 export const MAX_BARS = 512
 
-/** Bars needed to play every uploaded stem to its end at the project tempo (at least 8, at most MAX_BARS). */
+/** Bars needed to play every song to its end (at least 8, at most MAX_BARS). Songs follow the tempo, so this is fixed. */
 export function barsForStems(project: Project) {
-  let seconds = 0
+  let beats = 0
   for (const emitter of project.emitters) {
-    if (emitter.source.kind === 'stem') seconds = Math.max(seconds, emitter.source.stem.audio.duration)
+    if (emitter.source.kind === 'stem') beats = Math.max(beats, emitter.source.stem.audio.duration * emitter.source.stem.bpm / 60)
   }
-  return Math.min(MAX_BARS, Math.max(8, Math.ceil(seconds * project.bpm / 60 / 4 - 1e-9)))
+  return Math.min(MAX_BARS, Math.max(8, Math.ceil(beats / 4 - 1e-9)))
 }
 
 /** Arrangement length: the user's chosen bars, lengthened only as far as the longest stem needs. */

@@ -52,6 +52,49 @@ export function cubic(before: number, x0: number, x1: number, after: number, t: 
   return ((c3 * t + c2) * t + c1) * t + x0
 }
 
+/** 95-tap Blackman-windowed sinc at 0.21875·fs (10.5 kHz at 48 kHz): stopband starts before the half-rate Nyquist. */
+const HALF_TAPS = (() => {
+  const n = 95
+  const cutoff = 0.21875
+  const taps = new Float64Array(n)
+  let sum = 0
+  for (let i = 0; i < n; i++) {
+    const m = i - (n - 1) / 2
+    const sinc = m === 0 ? 2 * cutoff : Math.sin(2 * Math.PI * cutoff * m) / (Math.PI * m)
+    const w = 0.42 - 0.5 * Math.cos(2 * Math.PI * i / (n - 1)) + 0.08 * Math.cos(4 * Math.PI * i / (n - 1))
+    sum += taps[i] = sinc * w
+  }
+  for (let i = 0; i < n; i++) taps[i] /= sum
+  return taps
+})()
+
+/**
+ * Lowpasses and decimates by two. The filter is centred (zero phase), so output n lines up with input 2n and a
+ * reader can crossfade between rates without comb filtering. Used to build varispeed mipmaps: reading a pre-filtered
+ * half-rate copy when a song plays fast keeps treble above Nyquist from folding back as audible aliasing.
+ */
+export function halfRate(x: Float32Array) {
+  const out = new Float32Array(Math.ceil(x.length / 2))
+  const half = (HALF_TAPS.length - 1) / 2
+  for (let n = 0; n < out.length; n++) {
+    const centre = 2 * n
+    let acc = HALF_TAPS[half] * x[centre]
+    for (let k = 1; k <= half; k++) {
+      const a = centre - k >= 0 ? x[centre - k] : 0
+      const b = centre + k < x.length ? x[centre + k] : 0
+      acc += HALF_TAPS[half + k] * (a + b)
+    }
+    out[n] = acc
+  }
+  return out
+}
+
+/** Half- and quarter-rate anti-aliased copies of a song, read when it varispeeds fast (see SpatialVoice.readClip). */
+export function mipmaps(pcm: Float32Array) {
+  const half = halfRate(pcm)
+  return [half, halfRate(half)]
+}
+
 type Filter = 'lowpass' | 'highpass' | 'bandpass' | 'lowshelf' | 'highshelf' | 'peak'
 
 /** Transposed direct form II. Coefficients follow the Audio EQ Cookbook. */
