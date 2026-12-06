@@ -5,6 +5,7 @@ import { instruments, type Instrument } from '../audio/synthesizers'
 import { bandDecay, createDemo, createEmitter, emitterMotion, MAX_EMITTERS, positionEmitter, type Emitter } from '../studio/project'
 import { NumericPill } from '../ui/controls/NumericPill'
 import { RotaryKnob } from '../ui/controls/RotaryKnob'
+import { dialDefinitions } from '../ui/controls/dial-definitions'
 import { SwitchBank } from '../ui/controls/SwitchBank'
 import type { CameraView } from '../viewport/AcousticScene'
 import { KitArrangement } from './arrangement'
@@ -22,13 +23,7 @@ const trackSettings = [
   ['radius', 'RADIUS', .5, 8, .01, 2, ' m'], ['doppler', 'DOPPLER', 0, 150, 1, 0, '%'], ['reflect', 'REFLECT', 0, 100, 1, 0, '%'],
 ] as const
 const screw = '<i class="screw" aria-hidden="true"></i>'
-
-export const dialDefinitions = `
-<svg xmlns="http://www.w3.org/2000/svg" class="dial-definitions" aria-hidden="true"><defs>
-  <linearGradient id="kit-dial-finish" x1=".2" x2=".8" y1="0" y2="1" gradientUnits="objectBoundingBox">
-    <stop stop-color="#858373"/><stop offset=".31" stop-color="#4c4d44"/><stop offset=".52" stop-color="#34362f"/><stop offset="1" stop-color="#242720"/>
-  </linearGradient>
-</defs></svg>`
+export { dialDefinitions }
 
 export function channelRow(emitter: Emitter, selected: boolean) {
   const row = document.createElement('div')

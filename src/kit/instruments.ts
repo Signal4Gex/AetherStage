@@ -1,9 +1,9 @@
 import { clamp } from '../acoustics/raytracer'
 import { PeakBar } from '../ui/meters'
-import { canvasFont } from './type'
+import { scaleColor, surface } from '../ui/canvas-surface'
+import { vuMeter as drawVu } from '../ui/vu'
 
 const tau = Math.PI * 2
-const scaleColor = '#bfc2c2'
 
 export function meterSignal(slot: number, beat: number) {
   const swell = .5 + .5 * Math.sin(tau * (beat * .64 + slot * .37) - Math.PI / 2)
@@ -11,107 +11,10 @@ export function meterSignal(slot: number, beat: number) {
   return clamp(.40 + .33 * swell + .11 * flutter - (slot % 4) * .045, 0, 1)
 }
 
-function surface(canvas: HTMLCanvasElement, face: (ctx: CanvasRenderingContext2D, width: number, height: number, font: string) => void) {
-  const base = document.createElement('canvas')
-  const ctx = canvas.getContext('2d')!
-  const background = base.getContext('2d')!
-  let width = 1
-  let height = 1
-  let ratio = 1
-  const measure = () => {
-    width = Math.max(1, canvas.clientWidth)
-    height = Math.max(1, canvas.clientHeight)
-    ratio = Math.min(window.devicePixelRatio, 1.5)
-    canvas.width = base.width = Math.round(width * ratio)
-    canvas.height = base.height = Math.round(height * ratio)
-    background.setTransform(ratio, 0, 0, ratio, 0, 0)
-    face(background, width, height, canvasFont(ctx))
-    reset()
-  }
-  const reset = () => {
-    ctx.setTransform(1, 0, 0, 1, 0, 0)
-    ctx.drawImage(base, 0, 0)
-    ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
-    return ctx
-  }
-  const observer = new ResizeObserver(measure)
-  observer.observe(canvas)
-  measure()
-  void document.fonts.ready.then(measure)
-  return { reset, get width() { return width }, get height() { return height } }
-}
-
-const marks = [-20, -10, -7, -5, -3, -2, -1, 0, 1, 2, 3]
-const meterAngles = [-.91, -.66, -.48, -.32, -.16, -.03, .10, .26, .44, .59, .75]
-const vuText = '#30271e'
-
+/** Kit wrapper: `snap` jumps the needle straight to the level for reduced motion. */
 export function vuMeter(canvas: HTMLCanvasElement, channel: string) {
-  let current = -.3
-  const plate = surface(canvas, (ctx, w, h, font) => {
-    const x = w / 2
-    const y = h + 8
-    const radius = Math.min(w * .55, h * .75)
-    const cream = ctx.createLinearGradient(0, 0, 0, h)
-    cream.addColorStop(0, '#edcfa0')
-    cream.addColorStop(.46, '#f4dab0')
-    cream.addColorStop(1, '#cca477')
-    ctx.fillStyle = cream
-    ctx.fillRect(0, 0, w, h)
-    ctx.strokeStyle = '#8c6b4a'
-    ctx.strokeRect(3.5, 3.5, w - 7, h - 7)
-    ctx.fillStyle = vuText
-    ctx.font = font
-    ctx.textBaseline = 'middle'
-    ctx.textAlign = 'center'
-    ctx.fillText(channel, 17, h - 14)
-    ctx.fillText('VU', w - 20, h - 14)
-    ctx.lineWidth = 1.25
-    ctx.lineCap = 'round'
-    ctx.strokeStyle = vuText
-    ctx.beginPath()
-    ctx.arc(x, y, radius, -Math.PI / 2 - .93, -Math.PI / 2 + .26)
-    ctx.stroke()
-    ctx.strokeStyle = '#a93e2c'
-    ctx.lineWidth = 2.3
-    ctx.beginPath()
-    ctx.arc(x, y, radius, -Math.PI / 2 + .26, -Math.PI / 2 + .76)
-    ctx.stroke()
-    for (let i = 0; i < marks.length; i++) {
-      const angle = meterAngles[i]
-      const s = Math.sin(angle)
-      const c = Math.cos(angle)
-      const major = i === 0 || i === 2 || i === 4 || i === 7 || i === 10
-      ctx.strokeStyle = angle > .26 ? '#a93e2c' : vuText
-      ctx.lineWidth = 1
-      ctx.beginPath()
-      ctx.moveTo(x + s * radius, y - c * radius)
-      ctx.lineTo(x + s * (radius + (major ? 7 : 4)), y - c * (radius + (major ? 7 : 4)))
-      ctx.stroke()
-      if (major) {
-        const tag = marks[i] > 0 ? '+3' : marks[i] < 0 ? `−${-marks[i]}` : '0'
-        const labelX = clamp(x + s * (radius + 15), i === 0 ? 20 : 7, w - (i === marks.length - 1 ? 15 : 7))
-        ctx.fillText(tag, labelX, y - c * (radius + 15) - (i === 0 ? 6 : 0))
-      }
-    }
-  })
-  return (level: number, snap = false) => {
-    const angle = -.89 + level * 1.42
-    current += (angle - current) * (snap ? 1 : .36)
-    const ctx = plate.reset()
-    const x = plate.width / 2
-    const y = plate.height + 8
-    const r = Math.min(plate.width * .55, plate.height * .75) + 2
-    ctx.strokeStyle = '#241b16'
-    ctx.lineWidth = 1.75
-    ctx.beginPath()
-    ctx.moveTo(x, y)
-    ctx.lineTo(x + Math.sin(current) * r, y - Math.cos(current) * r)
-    ctx.stroke()
-    ctx.fillStyle = '#43342b'
-    ctx.beginPath()
-    ctx.arc(x, y, 13, 0, tau)
-    ctx.fill()
-  }
+  const draw = drawVu(canvas, channel)
+  return (level: number, snap = false) => draw(level, snap ? 1 : .36)
 }
 
 function scope(canvas: HTMLCanvasElement) {

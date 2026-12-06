@@ -118,7 +118,7 @@ small, kbd, .type-floor { font-size: var(--floor); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; }
 }
-.kit-tooltip {
+.ui-tooltip {
   position: fixed; z-index: 30; max-width: 310px; padding: 6px 9px;
   color: var(--ink); background: #1a211d; border: 1px solid #8b8c75; box-shadow: 0 4px 10px #0008;
   font-size: var(--label); pointer-events: none;
