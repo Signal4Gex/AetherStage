@@ -4,6 +4,8 @@ import '@fontsource-variable/space-grotesk/wght.css'
 import './ui/controls/hardware.css'
 import './ui/tokens.css'
 import './ui/studio.css'
+import { restoreSession, type RestoredSession } from './studio/session'
+import { loadSessionJson } from './studio/storage'
 import { mountStudio } from './ui/studio'
 import { installTooltips } from './ui/tooltips'
 
@@ -15,7 +17,19 @@ await Promise.all([
 ]).catch(() => undefined)
 
 const root = document.querySelector<HTMLElement>('#app')!
-const dispose = mountStudio(root)
+// Pick up the autosaved project, if any; anything unreadable falls back to the demo room with a notice.
+let restored: RestoredSession | undefined
+let restoreFailed = false
+try {
+  const json = await loadSessionJson()
+  if (json) {
+    restored = restoreSession(json)
+    restoreFailed = !restored
+  }
+} catch {
+  // IndexedDB can be unavailable (private windows, disabled storage); the studio still runs without autosave.
+}
+const dispose = mountStudio(root, restored, restoreFailed)
 installTooltips(root)
 
 if (import.meta.env.DEV && new URLSearchParams(location.search).has('audit')) {

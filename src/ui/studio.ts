@@ -8,7 +8,9 @@ import { SwitchBank } from './controls/SwitchBank'
 import { AUDIO_ACCEPT, AudioEngine } from '../audio/engine'
 import { bounceMp3, bounceWav, type ExportFormat } from '../audio/exporter'
 import { instruments, type Instrument } from '../audio/synthesizers'
-import { arrangementBars, bandDecay, createDemo, MASTER_DEFAULTS, createEmitter, emitterMotion, MAX_EMITTERS, positionEmitter, type Emitter, type Project } from '../studio/project'
+import { serializeSession, type PendingStem, type RestoredSession } from '../studio/session'
+import { clearSession, loadFile, saveSession, storeFile } from '../studio/storage'
+import { arrangementBars, bandDecay, createDemo, MASTER_DEFAULTS, createEmitter, emitterMotion, MAX_EMITTERS, positionEmitter, type Emitter, type Project, type Stem } from '../studio/project'
 import { AcousticScene, type CameraView } from '../viewport/AcousticScene'
 import { asDecibels, levelLabel, PeakBar, StereoScope } from './meters'
 import { Timeline } from './timeline'
@@ -21,8 +23,8 @@ const viewModes = [['persp', 'PERSP'], ['top', 'TOP'], ['side', 'SIDE'], ['front
 
 const screw = '<i class="screw" aria-hidden="true"></i>'
 
-export function mountStudio(root: HTMLElement) {
-  const project = createDemo()
+export function mountStudio(root: HTMLElement, restored?: RestoredSession, restoreFailed = false) {
+  const project = restored?.project ?? createDemo()
   root.innerHTML = `
     ${dialDefinitions}
     <header class="transport metal" aria-label="Master transport and room">
@@ -46,7 +48,10 @@ export function mountStudio(root: HTMLElement) {
       </div>
       <div class="transport-end">
         <button class="pov-button hw" data-el="pov" aria-pressed="false" title="Listener POV (first-person ears)">EAR POV</button>
-        <button class="help-toggle hw" data-el="help-toggle" title="Keyboard shortcuts (H or ?)" aria-label="Keyboard shortcuts" aria-expanded="false">?</button>
+        <div class="session-buttons">
+          <button class="new-button hw" data-el="new" title="Start a new project (clears the autosave)">NEW</button>
+          <button class="help-toggle hw" data-el="help-toggle" title="Keyboard shortcuts (H or ?)" aria-label="Keyboard shortcuts" aria-expanded="false">?</button>
+        </div>
         <div class="export-format" data-el="export-format"></div>
         <button class="export-button hw" data-el="export" title="Bounce the binaural mix to a file"><span data-el="export-text">BOUNCE</span><small data-el="export-detail">MP3 320K</small></button>
       </div>
@@ -231,7 +236,7 @@ export function mountStudio(root: HTMLElement) {
     syncTransport()
   })
   // The length the user chose; stems may lengthen the arrangement beyond it, never shorten it below.
-  let userBars = project.bars
+  let userBars = restored?.userBars ?? project.bars
   const timeline = new Timeline(element('timeline'), project, seek, select, bars => {
     userBars = bars
     project.bars = bars
@@ -358,7 +363,7 @@ export function mountStudio(root: HTMLElement) {
 
   // Binaural beat generator: a pure tone at the carrier in the left ear and carrier + beat in the right.
   type BeatPreset = '2' | '6' | '10' | '18' | '40'
-  const tone: NonNullable<Project['tone']> = { enabled: false, carrier: 200, difference: 10, level: 10 ** (-32 / 20) }
+  const tone: NonNullable<Project['tone']> = project.tone ?? { enabled: false, carrier: 200, difference: 10, level: 10 ** (-32 / 20) }
   project.tone = tone
   const toneButton = element<HTMLButtonElement>('tone-enabled')
   const syncTone = () => {
@@ -386,7 +391,7 @@ export function mountStudio(root: HTMLElement) {
       onChange: value => { tone.carrier = value; syncTone() },
     }),
     level: new RotaryKnob(element('tone-level'), {
-      label: 'LEVEL', min: -60, max: -12, step: 0.5, initial: -32, compact: true, color: 'var(--violet)',
+      label: 'LEVEL', min: -60, max: -12, step: 0.5, initial: Math.round(40 * Math.log10(tone.level)) / 2, compact: true, color: 'var(--violet)',
       display: value => value.toFixed(1),
       onChange: value => { tone.level = 10 ** (value / 20); syncTone() },
     }),
@@ -598,6 +603,12 @@ export function mountStudio(root: HTMLElement) {
         if (point) emitter.center = contain({ ...point, x: point.x + 0.24 * loaded }, project.room)
         engine.installStem(emitter.slot, stem)
         insert(emitter)
+        // Stored after insert so any autosave from here on references it (saves prune unreferenced files).
+        const id = crypto.randomUUID()
+        fileIds.set(stem, id)
+        void storeFile(id, file).catch(error => showToast(error instanceof DOMException && error.name === 'QuotaExceededError'
+          ? `“${file.name}” plays, but there is no disk space to keep it for next time.`
+          : `“${file.name}” plays, but could not be saved for next time.`))
         loaded++
       } catch (error) {
         errors.push(error instanceof Error ? error.message : `Could not load ${file.name}.`)
@@ -997,16 +1008,76 @@ export function mountStudio(root: HTMLElement) {
     frame = requestAnimationFrame(draw)
   }
 
+  // Autosave: the arrangement as JSON plus each song's original file, all in IndexedDB on this machine.
+  const fileIds = new WeakMap<Stem, string>()
+  let restoring = !!restored?.stems.length
+  let savedJson = ''
+  let saveWarned = false
+  function autosave() {
+    if (restoring || disposed) return
+    const session = serializeSession(project, userBars, stem => fileIds.get(stem))
+    const json = JSON.stringify(session)
+    if (json === savedJson) return
+    savedJson = json
+    const files = new Set(session.project.emitters.flatMap(emitter => emitter.source.kind === 'stem' ? [emitter.source.file] : []))
+    saveSession(json, files).catch(() => {
+      savedJson = ''
+      if (!saveWarned) showToast('This project could not be saved in the browser; it will not survive a reload.')
+      saveWarned = true
+    })
+  }
+  const saveTimer = window.setInterval(autosave, 2000)
+  document.addEventListener('visibilitychange', () => { if (document.hidden) autosave() }, { signal })
+
+  async function restoreStems(stems: PendingStem[]) {
+    const missing: string[] = []
+    for (const { emitter, file, bpm } of stems) {
+      try {
+        const blob = await loadFile(file)
+        if (!blob) throw new Error('missing')
+        const stem: Stem = { ...await engine.decode(blob instanceof File ? blob : new File([blob], `${emitter.name}.wav`, { type: blob.type })), bpm }
+        if (disposed) return
+        fileIds.set(stem, file)
+        emitter.source = { kind: 'stem', stem }
+        // A synth added while songs were loading may have taken this slot.
+        if (project.emitters.some(other => other.slot === emitter.slot)) {
+          if (project.emitters.length >= MAX_EMITTERS) throw new Error('full')
+          emitter.slot = createEmitter(project, emitter.name, emitter.source).slot
+        }
+        engine.installStem(emitter.slot, stem)
+        project.emitters.push(emitter)
+        renderRack()
+      } catch {
+        missing.push(emitter.name)
+      }
+    }
+    restoring = false
+    if (fitStems()) timeline.refresh()
+    timeline.refresh()
+    syncAudio(true)
+    if (missing.length) showToast(`Could not restore ${missing.length === 1 ? `“${missing[0]}”` : `${missing.length} songs`}; the rest of the project is back.`)
+  }
+
+  element('new').addEventListener('click', () => {
+    if (!confirm('Start a new project? The current arrangement and its saved songs will be removed from this browser.')) return
+    window.clearInterval(saveTimer)
+    restoring = true
+    void clearSession().catch(() => undefined).then(() => location.reload())
+  }, { signal })
+
   syncRoom()
   renderRack()
   syncTransport()
   syncTone()
   frame = requestAnimationFrame(draw)
+  if (restored?.stems.length) void restoreStems(restored.stems)
+  if (restoreFailed) showToast('The saved project could not be read, so the demo room was loaded instead.')
 
   return () => {
     disposed = true
     abort.abort()
     clearTimeout(toastTimer)
+    window.clearInterval(saveTimer)
     cancelAnimationFrame(frame)
     timeline.dispose()
     labelInsets.disconnect()

@@ -48,6 +48,8 @@ html, body, #app { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .transport-end { gap: 4px; }
 .transport-end button { padding-inline: 7px; }
 .help-toggle { width: 36px; padding: 0; }
+.session-buttons { display: flex; flex-direction: column; gap: 2px; }
+.session-buttons button { width: 36px; height: 24px; min-height: 24px; padding: 0; }
 .export-button { min-width: 96px; height: 48px; display: grid; justify-items: center; align-content: center; gap: 1px; border-top-color: #a4885b; background: linear-gradient(to right, #6a5530 var(--progress, 0%), transparent var(--progress, 0%)), linear-gradient(#44433b, #292a25); }
 .export-button small { color: var(--readout); }
 .export-format { flex-direction: column; gap: 2px; }
