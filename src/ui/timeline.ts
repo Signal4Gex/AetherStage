@@ -1,6 +1,6 @@
 import { clamp } from '../acoustics/raytracer'
 import { VOICE_METER_OFFSET } from '../audio/parameters'
-import type { Emitter, Project } from '../studio/project'
+import { MAX_BARS, type Emitter, type Project } from '../studio/project'
 import { NumericPill } from './controls/NumericPill'
 import { canvasFont, fontPixels } from './typography'
 
@@ -54,7 +54,7 @@ export class Timeline {
     this.canvas = this.track.querySelector('canvas')!
     this.paint = this.canvas.getContext('2d')
     this.playhead = this.track.querySelector('.playhead')!
-    this.length = new NumericPill(host.querySelector('[data-length]')!, 'Loop length in bars', value => changeLength(clamp(Math.round(value), 8, 64)), 0)
+    this.length = new NumericPill(host.querySelector('[data-length]')!, 'Loop length in bars', value => changeLength(clamp(Math.round(value), 8, MAX_BARS)), 0)
     this.worker = new Worker(new URL('./waveforms.worker.ts', import.meta.url), { type: 'module' })
     this.worker.onmessage = ({ data }: MessageEvent<{ key: string; levels: Float32Array[] }>) => {
       this.pending.delete(data.key)

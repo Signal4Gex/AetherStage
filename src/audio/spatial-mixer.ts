@@ -213,6 +213,8 @@ export class SpatialMixer {
   private finishBeat = Infinity
   private playing = false
   private epoch = -1
+  // Stems read from a transport clock in seconds, so a tempo change moves the grid, not the audio.
+  private seconds = 0
   private masterGain = 0
   private wet = 0
   private targetWet = 0
@@ -227,6 +229,9 @@ export class SpatialMixer {
     this.truePeak = meters ? new StereoTruePeak() : undefined
     this.fadeCoefficient = smoothing(0.012, rate)
   }
+
+  /** Position of the stem read head within the loop, in seconds. */
+  get transportSeconds() { return this.seconds }
 
   install(clip: Clip) { this.voices[clip.slot].clip = clip }
   clear(slot: number) {
@@ -267,6 +272,7 @@ export class SpatialMixer {
     this.loop = loop
     this.loopBeats = length
     this.loopSeconds = this.loopBeats * 60 / this.bpm
+    if (reset) this.seconds = (this.beat % this.loopBeats) * 60 / this.bpm
     this.targetWet = data[offset + Master.Wet]
     this.reverb.configure(data[offset + Master.Scale], data[offset + Master.Low], data[offset + Master.High])
     this.count = 0
@@ -298,7 +304,7 @@ export class SpatialMixer {
       }
       let wet = 0
       const loopBeat = this.beat % this.loopBeats
-      const seconds = loopBeat * (60 / this.bpm)
+      const seconds = this.seconds
       for (let i = 0; i < this.count; i++) {
         const voice = this.active[i]
         const mic = voice.kind === MIC ? inputs[this.slots[i]]?.[0]?.[frame] ?? 0 : 0
@@ -309,6 +315,8 @@ export class SpatialMixer {
       }
       if (playing) {
         this.beat = Math.min(this.finishBeat, this.beat + this.bpmStep)
+        const next = this.beat % this.loopBeats
+        this.seconds = next < loopBeat ? next * 60 / this.bpm : this.seconds + 1 / this.rate
       }
       this.reverb.tick(wet)
       this.wet += this.fadeCoefficient * (this.targetWet - this.wet)

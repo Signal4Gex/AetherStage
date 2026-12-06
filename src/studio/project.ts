@@ -45,6 +45,18 @@ export interface Project {
   startBeat: number
 }
 
+/** Longest arrangement the timeline offers: 512 bars is 34 minutes at 60 BPM. */
+export const MAX_BARS = 512
+
+/** Bars needed to play every uploaded stem to its end at the project tempo (at least 8, at most MAX_BARS). */
+export function barsForStems(project: Project) {
+  let seconds = 0
+  for (const emitter of project.emitters) {
+    if (emitter.source.kind === 'stem') seconds = Math.max(seconds, emitter.source.stem.audio.duration)
+  }
+  return Math.min(MAX_BARS, Math.max(8, Math.ceil(seconds * project.bpm / 60 / 4 - 1e-9)))
+}
+
 export const emitterColors = ['#00f5d4', '#9b82ff', '#ffad42', '#57a7ff', '#ff82ac', '#b8eb73']
 
 export function createEmitter(project: Project, name: string, source: EmitterSource): Emitter {

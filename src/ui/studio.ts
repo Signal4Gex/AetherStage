@@ -8,7 +8,7 @@ import { SwitchBank } from './controls/SwitchBank'
 import { AudioEngine } from '../audio/engine'
 import { bounceWav } from '../audio/exporter'
 import { instruments, type Instrument } from '../audio/synthesizers'
-import { bandDecay, createDemo, createEmitter, emitterMotion, MAX_EMITTERS, positionEmitter, type Emitter, type Project } from '../studio/project'
+import { bandDecay, barsForStems, createDemo, createEmitter, emitterMotion, MAX_EMITTERS, positionEmitter, type Emitter, type Project } from '../studio/project'
 import { AcousticScene, type CameraView } from '../viewport/AcousticScene'
 import { asDecibels, levelLabel, PeakBar, StereoScope } from './meters'
 import { Timeline } from './timeline'
@@ -281,6 +281,7 @@ export function mountStudio(root: HTMLElement) {
     label: 'BPM', min: 60, max: 180, step: 1, initial: project.bpm, compact: true,
     onChange: value => {
       project.bpm = value
+      fitStems()
       timeline.refresh()
       syncAudio(true)
     },
@@ -573,8 +574,22 @@ export function mountStudio(root: HTMLElement) {
         errors.push(error instanceof Error ? error.message : `Could not load ${file.name}.`)
       }
     }
+    const bars = project.bars
+    if (loaded && fitStems()) {
+      timeline.refresh()
+      syncAudio(true)
+    }
+    const fitted = project.bars > bars ? ` Arrangement extended to ${project.bars} bars to play it in full.` : ''
     if (errors.length) showToast(errors.join(' '))
-    else if (loaded) showToast(loaded === 1 ? 'Audio stem added to the room.' : `${loaded} audio stems added to the room.`)
+    else if (loaded) showToast((loaded === 1 ? 'Audio stem added to the room.' : `${loaded} audio stems added to the room.`) + fitted)
+  }
+
+  /** Grows the arrangement so every stem plays to its end; returns whether the length changed. */
+  function fitStems() {
+    const bars = barsForStems(project)
+    if (bars <= project.bars) return false
+    project.bars = bars
+    return true
   }
 
   async function addMic() {
