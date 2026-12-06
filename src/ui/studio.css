@@ -16,7 +16,7 @@ html, body, #app { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 
 /* Header */
 .transport {
-  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px;
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 10px;
   min-height: 76px; padding: 4px 10px;
   position: relative; z-index: 10;
 }
@@ -50,6 +50,8 @@ html, body, #app { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .help-toggle { width: 36px; padding: 0; }
 .export-button { min-width: 96px; height: 48px; display: grid; justify-items: center; align-content: center; gap: 1px; border-top-color: #a4885b; background: linear-gradient(to right, #6a5530 var(--progress, 0%), transparent var(--progress, 0%)), linear-gradient(#44433b, #292a25); }
 .export-button small { color: var(--readout); }
+.export-format { flex-direction: column; gap: 2px; }
+.export-format button { height: 24px; min-height: 24px; min-width: 46px; padding-inline: 6px; }
 .export-button[aria-busy=true] { cursor: progress; }
 
 /* Regions */

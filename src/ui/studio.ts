@@ -6,7 +6,7 @@ import { VOICE_METER_OFFSET, VOICE_PEAK_OFFSET } from '../audio/parameters'
 import { RotaryKnob } from './controls/RotaryKnob'
 import { SwitchBank } from './controls/SwitchBank'
 import { AUDIO_ACCEPT, AudioEngine } from '../audio/engine'
-import { bounceWav } from '../audio/exporter'
+import { bounceMp3, bounceWav, type ExportFormat } from '../audio/exporter'
 import { instruments, type Instrument } from '../audio/synthesizers'
 import { arrangementBars, bandDecay, createDemo, createEmitter, emitterMotion, MAX_EMITTERS, positionEmitter, type Emitter, type Project } from '../studio/project'
 import { AcousticScene, type CameraView } from '../viewport/AcousticScene'
@@ -47,7 +47,8 @@ export function mountStudio(root: HTMLElement) {
       <div class="transport-end">
         <button class="pov-button hw" data-el="pov" aria-pressed="false" title="Listener POV (first-person ears)">EAR POV</button>
         <button class="help-toggle hw" data-el="help-toggle" title="Keyboard shortcuts (H or ?)" aria-label="Keyboard shortcuts" aria-expanded="false">?</button>
-        <button class="export-button hw" data-el="export" title="Bounce 24-bit binaural WAV"><span data-el="export-text">BOUNCE</span><small>24-BIT WAV</small></button>
+        <div class="export-format" data-el="export-format"></div>
+        <button class="export-button hw" data-el="export" title="Bounce the binaural mix to a file"><span data-el="export-text">BOUNCE</span><small data-el="export-detail">MP3 320K</small></button>
       </div>
     </header>
     <div class="work-grid">
@@ -618,6 +619,13 @@ export function mountStudio(root: HTMLElement) {
     syncAudio(true)
   }
 
+  /** File name from the first stem (or "mix"), safe for every OS. */
+  function exportName(format: ExportFormat) {
+    const stem = project.emitters.find(emitter => emitter.source.kind === 'stem')?.name ?? 'mix'
+    const slug = stem.normalize('NFKD').replace(/[^\w-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'mix'
+    return `AetherStage-${slug}-binaural.${format === 'mp3' ? 'mp3' : 'wav'}`
+  }
+
   async function exportMix() {
     if (exporting) return
     if (!project.emitters.some(emitter => emitter.source.kind !== 'mic') && !project.tone?.enabled) {
@@ -629,9 +637,11 @@ export function mountStudio(root: HTMLElement) {
     const title = element('export-text')
     button.disabled = true
     button.setAttribute('aria-busy', 'true')
-    if (project.emitters.some(emitter => emitter.source.kind === 'mic')) showToast('The WAV bounce includes synths and stems. Live microphone input is omitted.')
+    if (project.emitters.some(emitter => emitter.source.kind === 'mic')) showToast('The bounce includes synths and stems. Live microphone input is omitted.')
+    const format = exportFormat
     try {
-      const wav = await bounceWav(project, fraction => {
+      const bounce = format === 'mp3' ? bounceMp3 : bounceWav
+      const file = await bounce(project, fraction => {
         const percent = Math.round(fraction * 100)
         // Only the percentage goes on the key so the header never reflows mid-render; the full phrase is the accessible name.
         title.textContent = `${percent}%`
@@ -639,15 +649,18 @@ export function mountStudio(root: HTMLElement) {
         button.style.setProperty('--progress', `${percent}%`)
       })
       if (disposed) return
-      const url = URL.createObjectURL(wav)
+      const url = URL.createObjectURL(file)
       const link = document.createElement('a')
       link.href = url
-      link.download = 'AetherStage-binaural-24bit.wav'
+      link.download = exportName(format)
       link.click()
       window.setTimeout(() => URL.revokeObjectURL(url), 60_000)
-      showToast('Binaural WAV exported at 24-bit / 48 kHz.')
+      const megabytes = (file.size / 1_048_576).toFixed(1)
+      showToast(format === 'mp3'
+        ? `Binaural MP3 exported (320 kbps, ${megabytes} MB). Listen on headphones to hear the 3D placement.`
+        : `Binaural WAV exported at 24-bit / 48 kHz (${megabytes} MB).`)
     } catch (error) {
-      showToast(error instanceof Error ? error.message : 'The WAV export failed.')
+      showToast(error instanceof Error ? error.message : 'The export failed.')
     } finally {
       button.style.removeProperty('--progress')
       button.removeAttribute('aria-busy')
@@ -709,6 +722,15 @@ export function mountStudio(root: HTMLElement) {
   glow.addEventListener('click', () => setGlow(glow.getAttribute('aria-pressed') !== 'true'), { signal })
   setGlow(localStorage.getItem('aetherstage.glow') !== 'off')
   element('export').addEventListener('click', exportMix, { signal })
+  let exportFormat: ExportFormat = localStorage.getItem('aetherstage.export') === 'wav' ? 'wav' : 'mp3'
+  const formatBank = new SwitchBank<ExportFormat>(element('export-format'), [['mp3', 'MP3'], ['wav', 'WAV']], 'Export format', value => {
+    exportFormat = value
+    formatBank.set(value)
+    localStorage.setItem('aetherstage.export', value)
+    element('export-detail').textContent = value === 'mp3' ? 'MP3 320K' : '24-BIT WAV'
+  })
+  formatBank.set(exportFormat)
+  element('export-detail').textContent = exportFormat === 'mp3' ? 'MP3 320K' : '24-BIT WAV'
   rack.addEventListener('click', event => {
     const button = (event.target as HTMLElement).closest<HTMLButtonElement>('button')
     const row = button?.closest<HTMLElement>('.emitter-row')
