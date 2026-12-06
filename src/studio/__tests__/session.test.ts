@@ -42,10 +42,28 @@ it('rejects corrupt, foreign or out-of-range saves instead of loading them', () 
   const good = serializeSession(project, 8, s => s === stem ? 'f' : undefined)
   const variants: unknown[] = [
     'not json', '{}', { ...good, version: 99 },
-    { ...good, project: { ...good.project, bpm: 9999 } },
     { ...good, project: { ...good.project, material: 'lava' } },
+    { ...good, project: { ...good.project, bpm: 'fast' } },
     { ...good, project: { ...good.project, emitters: [{ ...good.project.emitters[0], color: 'red;background:url(x)' }] } },
     { ...good, project: { ...good.project, emitters: [good.project.emitters[0], good.project.emitters[0]] } },
   ]
   for (const variant of variants) expect(restoreSession(typeof variant === 'string' ? variant : JSON.stringify(variant))).toBeUndefined()
+})
+
+it('clamps out-of-range numbers and wraps a long-spun listener instead of discarding the project', () => {
+  const { project, stem } = withSong()
+  project.listener.yaw = 4000 * Math.PI + 0.5
+  const saved = serializeSession(project, 8, s => s === stem ? 'f' : undefined)
+  const restored = restoreSession(JSON.stringify({ ...saved, project: { ...saved.project, bpm: 9999 } }))!
+  expect(restored.project.bpm).toBe(180)
+  expect(restored.project.listener.yaw).toBeCloseTo(0.5, 6)
+})
+
+it('remembers the saved track order, songs included', () => {
+  const { project, stem } = withSong()
+  const song = project.emitters.splice(4, 1)[0]
+  project.emitters.unshift(song)
+  const restored = restoreSession(JSON.stringify(serializeSession(project, 8, s => s === stem ? 'f' : undefined)))!
+  expect(restored.order.map(e => e.name)).toEqual(['My Song', 'Sub-Bass Anchor', 'Harmonic Pad', 'Euclidean Pluck', 'Granular Air'])
+  expect(restored.order[0]).toBe(restored.stems[0].emitter)
 })

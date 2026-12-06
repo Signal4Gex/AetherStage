@@ -46,15 +46,19 @@ export async function storeFile(id: string, file: Blob) {
   await done(transaction)
 }
 
-/** Writes the session and deletes any stored song no longer referenced by it, in one transaction. */
-export async function saveSession(json: string, files: ReadonlySet<string>) {
-  const transaction = (await open()).transaction([SESSION, FILES], 'readwrite')
+export async function saveSession(json: string) {
+  const transaction = (await open()).transaction(SESSION, 'readwrite')
   transaction.objectStore(SESSION).put(json, 'current')
-  const store = transaction.objectStore(FILES)
-  const keys = store.getAllKeys()
-  keys.onsuccess = () => {
-    for (const key of keys.result) if (!files.has(String(key))) store.delete(key)
-  }
+  await done(transaction)
+}
+
+/**
+ * Songs are deleted only when the user removes them (or presses NEW), never by pruning against the current save,
+ * so a restore hiccup can never destroy the original file; an unreferenced file just waits for NEW.
+ */
+export async function deleteFile(id: string) {
+  const transaction = (await open()).transaction(FILES, 'readwrite')
+  transaction.objectStore(FILES).delete(id)
   await done(transaction)
 }
 

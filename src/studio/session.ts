@@ -23,7 +23,13 @@ export interface SavedSession {
 /** A stem emitter waiting for its file to be decoded; `emitter.source` is filled in once it is. */
 export interface PendingStem { emitter: Emitter; file: string; bpm: number }
 
-export interface RestoredSession { project: Project; userBars: number; stems: PendingStem[] }
+export interface RestoredSession {
+  project: Project
+  userBars: number
+  stems: PendingStem[]
+  /** Every restored emitter in its saved track order; stems join project.emitters as they decode. */
+  order: Emitter[]
+}
 
 /** Snapshot of everything the user arranged. `fileOf` gives the stored file id for each song. */
 export function serializeSession(project: Project, userBars: number, fileOf: (stem: Stem) => string | undefined): SavedSession {
@@ -49,10 +55,13 @@ export function serializeSession(project: Project, userBars: number, fileOf: (st
 
 class Invalid extends Error {}
 
+/** A finite number, clamped into range: a value nudged past a limit should not cost the user the whole project. */
 function num(value: unknown, min: number, max: number): number {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) throw new Invalid()
-  return value
+  if (typeof value !== 'number' || !Number.isFinite(value)) throw new Invalid()
+  return Math.max(min, Math.min(max, value))
 }
+
+const wrap = (angle: number) => Math.atan2(Math.sin(angle), Math.cos(angle))
 
 function bool(value: unknown) {
   if (typeof value !== 'boolean') throw new Invalid()
@@ -84,8 +93,8 @@ export function restoreSession(json: string): RestoredSession | undefined {
     const room = { width: num(r.width, 4, 36), height: num(r.height, 2.5, 16), depth: num(r.depth, 4, 36) }
     const l = record(p.listener)
     const listener = {
-      ...contain(vec(l, 100), room), yaw: num(l.yaw, -1e3, 1e3), pitch: num(l.pitch, -1e3, 1e3),
-      roll: l.roll === undefined ? 0 : num(l.roll, -1e3, 1e3),
+      ...contain(vec(l, 100), room), yaw: wrap(num(l.yaw, -1e9, 1e9)), pitch: num(l.pitch, -1.52, 1.52),
+      roll: l.roll === undefined ? 0 : wrap(num(l.roll, -1e9, 1e9)),
     }
     let tone: Project['tone']
     if (p.tone !== undefined) {
@@ -99,11 +108,12 @@ export function restoreSession(json: string): RestoredSession | undefined {
     }
     if (!Array.isArray(p.emitters) || p.emitters.length > MAX_EMITTERS) return undefined
     const stems: PendingStem[] = []
+    const order: Emitter[] = []
     const slots = new Set<number>()
     for (const raw of p.emitters) {
       const e = record(raw)
-      const slot = num(e.slot, 0, MAX_EMITTERS - 1)
-      if (!Number.isInteger(slot) || slots.has(slot)) return undefined
+      const slot = e.slot
+      if (typeof slot !== 'number' || !Number.isInteger(slot) || slot < 0 || slot >= MAX_EMITTERS || slots.has(slot)) return undefined
       slots.add(slot)
       const s = record(e.source)
       if (typeof e.name !== 'string' || typeof e.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(e.color)) return undefined
@@ -113,6 +123,7 @@ export function restoreSession(json: string): RestoredSession | undefined {
         speed: num(e.speed, 0.1, 4), radius: num(e.radius, 0.5, 8), gain: num(e.gain, 0, 4),
         doppler: num(e.doppler, 0, 1.5), reflect: num(e.reflect, 0, 1), mute: bool(e.mute), solo: bool(e.solo),
       }
+      order.push(emitter)
       if (s.kind === 'synth') {
         emitter.source = { kind: 'synth', instrument: oneOf<Instrument>(s.instrument, instruments) }
         project.emitters.push(emitter)
@@ -121,7 +132,7 @@ export function restoreSession(json: string): RestoredSession | undefined {
       } else return undefined
     }
     const userBars = Math.round(num(saved.userBars, 8, MAX_BARS))
-    return { project, userBars, stems }
+    return { project, userBars, stems, order }
   } catch {
     return undefined
   }

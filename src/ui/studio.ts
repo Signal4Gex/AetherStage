@@ -9,7 +9,7 @@ import { AUDIO_ACCEPT, AudioEngine } from '../audio/engine'
 import { bounceMp3, bounceWav, type ExportFormat } from '../audio/exporter'
 import { instruments, type Instrument } from '../audio/synthesizers'
 import { serializeSession, type PendingStem, type RestoredSession } from '../studio/session'
-import { clearSession, loadFile, saveSession, storeFile } from '../studio/storage'
+import { clearSession, deleteFile, loadFile, saveSession, storeFile } from '../studio/storage'
 import { arrangementBars, bandDecay, createDemo, MASTER_DEFAULTS, createEmitter, emitterMotion, MAX_EMITTERS, positionEmitter, type Emitter, type Project, type Stem } from '../studio/project'
 import { AcousticScene, type CameraView } from '../viewport/AcousticScene'
 import { asDecibels, levelLabel, PeakBar, StereoScope } from './meters'
@@ -651,6 +651,8 @@ export function mountStudio(root: HTMLElement, restored?: RestoredSession, resto
   }
 
   function removeEmitter(emitter: Emitter) {
+    const file = emitter.source.kind === 'stem' ? fileIds.get(emitter.source.stem) : undefined
+    if (file) void deleteFile(file).catch(() => undefined)
     engine.remove(emitter.slot)
     project.emitters = project.emitters.filter(track => track !== emitter)
     if (selectedSlot === emitter.slot) selectedSlot = project.emitters[0]?.slot ?? -1
@@ -1019,8 +1021,7 @@ export function mountStudio(root: HTMLElement, restored?: RestoredSession, resto
     const json = JSON.stringify(session)
     if (json === savedJson) return
     savedJson = json
-    const files = new Set(session.project.emitters.flatMap(emitter => emitter.source.kind === 'stem' ? [emitter.source.file] : []))
-    saveSession(json, files).catch(() => {
+    saveSession(json).catch(() => {
       savedJson = ''
       if (!saveWarned) showToast('This project could not be saved in the browser; it will not survive a reload.')
       saveWarned = true
@@ -1052,7 +1053,11 @@ export function mountStudio(root: HTMLElement, restored?: RestoredSession, resto
       }
     }
     restoring = false
-    if (fitStems()) timeline.refresh()
+    // Songs joined as they decoded; put every track back in its saved order (anything added meanwhile goes last).
+    const rank = (emitter: Emitter) => { const i = restored!.order.indexOf(emitter); return i < 0 ? Infinity : i }
+    project.emitters.sort((a, b) => rank(a) - rank(b))
+    fitStems()
+    renderRack()
     timeline.refresh()
     syncAudio(true)
     if (missing.length) showToast(`Could not restore ${missing.length === 1 ? `“${missing[0]}”` : `${missing.length} songs`}; the rest of the project is back.`)
