@@ -97,7 +97,7 @@ small, kbd, .type-floor { font-size: var(--floor); }
 .dial .dial-track { stroke: #131613; stroke-width: 3.2; }
 .dial .dial-arc { stroke-width: 2.4; }
 .dial .dial-ticks { stroke: #a2a592; stroke-width: .75; }
-.dial .dial-face { fill: url("#kit-dial-finish"); stroke: #777568; stroke-width: .7; }
+.dial .dial-face { fill: url("#dial-finish"); stroke: #777568; stroke-width: .7; }
 .dial .dial-needle { stroke: var(--ink); stroke-width: 1.9; }
 .knob .knob-label { font: 600 var(--label)/1.2 var(--sans); color: var(--ink); }
 .knob .knob-value, .knob .knob-entry {

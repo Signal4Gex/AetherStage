@@ -326,11 +326,12 @@ export function mountStudio(root: HTMLElement) {
   smallLayout.addEventListener('change', placeCard, { signal })
   placeCard()
 
-  // Keep 3D labels clear of the controls overlaid on the window: the HUD at the top, the hint and spectrum at the bottom.
-  const hud = viewport.querySelector<HTMLElement>('.viewport-hud')!
-  const hint = viewport.querySelector<HTMLElement>('.viewport-hint')!
-  const labelInsets = new ResizeObserver(() => scene?.setLabelInsets(hud.offsetTop + hud.offsetHeight + 6, viewport.clientHeight - hint.offsetTop + 4))
-  labelInsets.observe(hud)
+  // Keep 3D labels clear of the full-width bands overlaid on the window: the camera strip and the spectrum.
+  const cameraStrip = viewport.querySelector<HTMLElement>('.camera-strip')!
+  const spectrumFrame = viewport.querySelector<HTMLElement>('.spectrum-frame')!
+  const hud = cameraStrip.parentElement!
+  const labelInsets = new ResizeObserver(() => scene?.setLabelInsets(hud.offsetTop + cameraStrip.offsetHeight + 6, spectrumFrame.offsetHeight + 4))
+  labelInsets.observe(cameraStrip)
   labelInsets.observe(viewport)
 
   function showToast(message: string) {
@@ -563,7 +564,9 @@ export function mountStudio(root: HTMLElement) {
     try {
       const wav = await bounceWav(project, fraction => {
         const percent = Math.round(fraction * 100)
-        title.textContent = `Rendering ${percent}%`
+        // Only the percentage goes on the key so the header never reflows mid-render; the full phrase is the accessible name.
+        title.textContent = `${percent}%`
+        button.setAttribute('aria-label', `Rendering ${percent}%`)
         button.style.setProperty('--progress', `${percent}%`)
       })
       if (disposed) return
@@ -579,6 +582,7 @@ export function mountStudio(root: HTMLElement) {
     } finally {
       button.style.removeProperty('--progress')
       button.removeAttribute('aria-busy')
+      button.removeAttribute('aria-label')
       title.textContent = 'BOUNCE'
       button.disabled = false
       exporting = false
