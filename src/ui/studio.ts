@@ -79,6 +79,7 @@ export function mountStudio(root: HTMLElement) {
               <div class="view-tools">
                 <button class="lit" data-el="rays" aria-pressed="true">RAYS</button>
                 <button data-el="order" aria-pressed="false" title="Toggle second-order reflection visualization">1 BOUNCE</button>
+                <button class="lit" data-el="glow" aria-pressed="true" title="Bloom glow on the room and sources. Turn off for smoother frames on slower graphics.">GLOW</button>
                 <button data-el="frame" aria-label="Frame room" title="Frame room">FIT</button>
               </div>
             </div>
@@ -318,6 +319,7 @@ export function mountStudio(root: HTMLElement) {
     element<HTMLButtonElement>('rays').disabled = true
     element<HTMLButtonElement>('order').disabled = true
     element<HTMLButtonElement>('frame').disabled = true
+    element<HTMLButtonElement>('glow').disabled = true
     element<HTMLButtonElement>('focus').disabled = true
     cameraBank.disable()
     console.info('AetherStage viewport unavailable', error)
@@ -700,6 +702,14 @@ export function mountStudio(root: HTMLElement) {
     button.textContent = scene.secondOrder ? '2 BOUNCES' : '1 BOUNCE'
   }, { signal })
   element('frame').addEventListener('click', () => scene?.resetCamera(), { signal })
+  const glow = element<HTMLButtonElement>('glow')
+  const setGlow = (on: boolean) => {
+    scene?.setQuality(on ? 'high' : 'performance')
+    glow.setAttribute('aria-pressed', String(on))
+    localStorage.setItem('aetherstage.glow', on ? 'on' : 'off')
+  }
+  glow.addEventListener('click', () => setGlow(glow.getAttribute('aria-pressed') !== 'true'), { signal })
+  setGlow(localStorage.getItem('aetherstage.glow') !== 'off')
   element('export').addEventListener('click', exportMix, { signal })
   rack.addEventListener('click', event => {
     const button = (event.target as HTMLElement).closest<HTMLButtonElement>('button')

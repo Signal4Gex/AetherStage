@@ -1,9 +1,14 @@
 import {
-  BufferAttribute, BufferGeometry, Color, ConeGeometry, DynamicDrawUsage, Euler, Fog, Group,
+  BufferAttribute, BufferGeometry, Color, ConeGeometry, CylinderGeometry, DynamicDrawUsage, Euler, Fog, Group, HalfFloatType,
   Line, LineBasicMaterial, LineDashedMaterial, Mesh, MeshBasicMaterial, OrthographicCamera, PerspectiveCamera, Plane, Points,
-  PlaneGeometry, Raycaster, RingGeometry, Scene, SphereGeometry, Vector2, Vector3, WebGLRenderer,
+  PlaneGeometry, Raycaster, RingGeometry, Scene, SphereGeometry, Vector2, Vector3, WebGLRenderer, WebGLRenderTarget,
 } from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js'
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js'
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
+import { beamMaterial, Trails } from './hologram'
 import { materials } from '../acoustics/materials'
 import { clamp, contain, headRelative, HEAD_RADIUS, traceReflections, type Vec3 } from '../acoustics/raytracer'
 import { VOICE_METER_OFFSET } from '../audio/parameters'
@@ -21,8 +26,13 @@ interface EmitterVisual {
   path: Line<BufferGeometry, LineDashedMaterial>
   pathKey: string
   label: HTMLSpanElement
+  beam: Mesh<CylinderGeometry, ReturnType<typeof beamMaterial>>
+  footprint: Mesh<RingGeometry, MeshBasicMaterial>
   phase: number
 }
+
+/** 'high' renders through bloom; 'performance' draws straight to the canvas for weaker GPUs. */
+export type VisualQuality = 'high' | 'performance'
 
 type Drag =
   | { kind: 'look'; id: number; x: number; y: number }
@@ -60,6 +70,15 @@ export class AcousticScene {
   private readonly labelLayer = document.createElement('div')
   private readonly headLabel = document.createElement('span')
   private readonly objects = new Map<number, EmitterVisual>()
+  private readonly trails = new Trails()
+  // Shared by every source: a unit-height open tube whose top sits at the source, scaled to its height.
+  private readonly beamGeometry = new CylinderGeometry(0.03, 0.06, 1, 10, 1, true).translate(0, -0.5, 0)
+  private readonly composer: EffectComposer
+  private readonly renderPass: RenderPass
+  private readonly bloom = new UnrealBloomPass(new Vector2(256, 256), 0.7, 0.35, 0.42)
+  private readonly reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
+  private quality: VisualQuality = 'high'
+  private clock = 0
   private readonly abort = new AbortController()
   private readonly resize: ResizeObserver
   private readonly raycaster = new Raycaster()
@@ -110,7 +129,12 @@ export class AcousticScene {
 
     this.scene.background = new Color(0x080d15)
     this.scene.fog = new Fog(0x080d15, 22, 82)
-    this.scene.add(this.architecture, this.rays.mesh, this.hits.mesh, this.head)
+    this.scene.add(this.architecture, this.rays.mesh, this.hits.mesh, this.trails.mesh, this.head)
+    this.composer = new EffectComposer(this.renderer, new WebGLRenderTarget(1, 1, { type: HalfFloatType, samples: 4 }))
+    this.renderPass = new RenderPass(this.scene, this.orbitCamera)
+    this.composer.addPass(this.renderPass)
+    this.composer.addPass(this.bloom)
+    this.composer.addPass(new OutputPass())
     this.makeHead()
     this.orbit = new OrbitControls(this.orbitCamera, canvas)
     this.orbit.enableDamping = true
@@ -218,6 +242,8 @@ export class AcousticScene {
     this.frameHeight = Math.max(1, height)
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5))
     this.renderer.setSize(this.frameWidth, this.frameHeight, false)
+    this.composer.setPixelRatio(this.renderer.getPixelRatio())
+    this.composer.setSize(this.frameWidth, this.frameHeight)
     for (const camera of [this.orbitCamera, this.earsCamera]) {
       camera.aspect = this.frameWidth / this.frameHeight
       camera.updateProjectionMatrix()
@@ -269,7 +295,11 @@ export class AcousticScene {
       ring.rotation.x = -Math.PI / 2
       rings.add(ring)
     }
-    body.add(core, wave, rings)
+    const beam = new Mesh(this.beamGeometry, beamMaterial(emitter.color))
+    const footprint = new Mesh(this.ring, new MeshBasicMaterial({ color: emitter.color, transparent: true, opacity: 0.5, depthWrite: false }))
+    footprint.rotation.x = -Math.PI / 2
+    body.add(core, wave, rings, beam, footprint)
+    this.trails.reset(emitter.slot)
     const points = new BufferAttribute(new Float32Array(3 * (pathSamples + 1)), 3).setUsage(DynamicDrawUsage)
     const distances = new BufferAttribute(new Float32Array(pathSamples + 1), 1).setUsage(DynamicDrawUsage)
     const path = new Line(new BufferGeometry().setAttribute('position', points).setAttribute('lineDistance', distances),
@@ -281,7 +311,7 @@ export class AcousticScene {
     label.textContent = emitter.name
     this.labelLayer.append(label)
     this.scene.add(body, path)
-    const visual = { emitter, body, core, wave, rings, path, label, pathKey: '', phase: emitter.slot * 0.17 % 1 }
+    const visual = { emitter, body, core, wave, rings, path, label, beam, footprint, pathKey: '', phase: emitter.slot * 0.17 % 1 }
     this.objects.set(emitter.slot, visual)
     return visual
   }
@@ -445,11 +475,22 @@ export class AcousticScene {
     for (const visual of this.objects.values()) {
       if (!this.project.emitters.includes(visual.emitter)) this.removeEmitter(visual)
     }
+    if (!this.reducedMotion.matches) this.clock += dt
+    const sample = this.trails.begin(dt)
+    let loudest = 0
     for (const emitter of this.project.emitters) {
       const visual = this.objects.get(emitter.slot) ?? this.addEmitter(emitter)
       const point = emitterMotion(emitter, this.project, beat).position
       visual.body.position.set(point.x, point.y, point.z)
       const level = this.project.playing ? clamp((levels[VOICE_METER_OFFSET + emitter.slot] || 0) * 17, 0, 1) : 0
+      loudest = Math.max(loudest, level)
+      visual.beam.scale.set(1, Math.max(0.01, point.y), 1)
+      visual.beam.material.uniforms.uLevel.value = level
+      visual.footprint.position.y = 0.012 - point.y
+      visual.footprint.scale.setScalar(0.32 + 0.22 * level)
+      visual.footprint.material.opacity = 0.35 + 0.5 * level
+      if (emitter.path !== 'static' && !this.reducedMotion.matches) this.trails.trace(emitter.slot, emitter.color, visual.body.position, sample, level)
+      else this.trails.reset(emitter.slot)
       visual.core.scale.setScalar(0.20 + 0.08 * level + (this.selected === emitter.slot ? 0.025 : 0))
       visual.rings.scale.setScalar(1 + 0.2 * level)
       visual.phase = (visual.phase + dt * (0.64 + 0.42 * level)) % 1
@@ -464,6 +505,9 @@ export class AcousticScene {
       this.syncPath(visual)
       visual.path.material.opacity = this.selected === emitter.slot ? 0.68 : 0.45
     }
+    this.trails.commit()
+    const listener = this.project.listener
+    this.architecture.animate(this.clock, loudest, listener.x, listener.z)
     this.labelCount = 0
     const selected = this.objects.get(this.selected)
     if (selected) this.labelAt(selected.label, selected.body.position)
@@ -479,8 +523,13 @@ export class AcousticScene {
     }
     this.rays.animate(this.project.playing ? beat * 60 / this.project.bpm : 0)
     this.hits.animate(now * 0.001, this.renderer.getPixelRatio())
-    this.renderer.render(this.scene, this.camera)
+    if (this.quality === 'high') {
+      this.renderPass.camera = this.camera
+      this.composer.render(dt)
+    } else this.renderer.render(this.scene, this.camera)
   }
+
+  setQuality(quality: VisualQuality) { this.quality = quality }
 
   private getRay(clientX: number, clientY: number) {
     const rect = this.host.getBoundingClientRect()
@@ -619,8 +668,11 @@ export class AcousticScene {
       materialSet.add(object.material)
     })
     geometries.add(this.sphere).add(this.ring).add(this.wavePlane)
+    geometries.add(this.beamGeometry)
     for (const geometry of geometries) geometry.dispose()
     for (const material of materialSet) material.dispose()
+    this.composer.dispose()
+    this.bloom.dispose()
     this.renderer.dispose()
     this.renderer.forceContextLoss()
     this.renderer.domElement.remove()
