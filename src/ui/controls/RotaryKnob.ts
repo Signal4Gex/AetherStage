@@ -38,7 +38,7 @@ export class RotaryKnob {
     this.value = this.defaultValue = options.initial
     host.classList.add('knob')
     if (options.compact) host.classList.add('knob-compact')
-    host.style.setProperty('--knob-color', options.color ?? 'var(--cyan)')
+    host.style.setProperty('--knob-color', options.color ?? 'var(--accent)')
     host.innerHTML = '<button type="button" class="dial"></button><span class="knob-label"></span><button type="button" class="knob-value"></button><input type="text" inputmode="decimal" class="knob-entry" hidden>'
     this.dial = host.querySelector('.dial')!
     this.dial.innerHTML = svg

@@ -245,11 +245,11 @@ export function mountStudio(root: HTMLElement, restored?: RestoredSession, resto
   })
   const activeTrack = () => project.emitters.find(emitter => emitter.slot === selectedSlot)
   const trackKnobs = ([
-    ['gain', 'GAIN', -48, 12, 0.1, 0, 'var(--source-color)', ' dB'],
-    ['speed', 'SPEED', 0.1, 4, 0.01, 1, 'var(--source-color)', '×'],
-    ['radius', 'RADIUS', 0.5, 8, 0.01, 2, 'var(--source-color)', ' m'],
-    ['doppler', 'DOPPLER', 0, 150, 1, 100, 'var(--source-color)', '%'],
-    ['reflect', 'REFLECT', 0, 100, 1, 100, 'var(--source-color)', '%'],
+    ['gain', 'GAIN', -48, 12, 0.1, 0, 'var(--accent)', ' dB'],
+    ['speed', 'SPEED', 0.1, 4, 0.01, 1, 'var(--accent)', '×'],
+    ['radius', 'RADIUS', 0.5, 8, 0.01, 2, 'var(--accent)', ' m'],
+    ['doppler', 'DOPPLER', 0, 150, 1, 100, 'var(--accent)', '%'],
+    ['reflect', 'REFLECT', 0, 100, 1, 100, 'var(--accent)', '%'],
   ] as const).map(([key, label, min, max, step, initial, color, unit]) => [key, new RotaryKnob(element(key), {
     label, min, max, step, initial, color,
     display: value => `${value.toFixed(key === 'speed' || key === 'radius' ? 2 : key === 'gain' ? 1 : 0)}${unit}`,
@@ -349,7 +349,7 @@ export function mountStudio(root: HTMLElement, restored?: RestoredSession, resto
     treble: Math.round(clamp(Number(savedMaster.treble) || 0, -6, 9)),
   }
   const masterKnob = (key: keyof typeof master, label: string, min: number, max: number) => new RotaryKnob(element(`master-${key}`), {
-    label, min, max, step: 1, initial: master[key], compact: true, color: 'var(--amber)',
+    label, min, max, step: 1, initial: master[key], compact: true,
     display: value => `${value > 0 ? '+' : value < 0 ? '−' : ''}${Math.abs(value).toFixed(0)}`,
     onChange: value => {
       master[key] = value
@@ -381,17 +381,17 @@ export function mountStudio(root: HTMLElement, restored?: RestoredSession, resto
   })
   const toneKnobs = {
     beat: new RotaryKnob(element('tone-beat'), {
-      label: 'BEAT', min: 0.5, max: 40, step: 0.1, initial: tone.difference, compact: true, color: 'var(--violet)',
+      label: 'BEAT', min: 0.5, max: 40, step: 0.1, initial: tone.difference, compact: true,
       display: value => value.toFixed(1),
       onChange: value => { tone.difference = value; syncTone() },
     }),
     carrier: new RotaryKnob(element('tone-carrier'), {
-      label: 'CARRIER', min: 60, max: 1000, step: 1, initial: tone.carrier, compact: true, color: 'var(--violet)',
+      label: 'CARRIER', min: 60, max: 1000, step: 1, initial: tone.carrier, compact: true,
       display: value => value.toFixed(0),
       onChange: value => { tone.carrier = value; syncTone() },
     }),
     level: new RotaryKnob(element('tone-level'), {
-      label: 'LEVEL', min: -60, max: -12, step: 0.5, initial: Math.round(40 * Math.log10(tone.level)) / 2, compact: true, color: 'var(--violet)',
+      label: 'LEVEL', min: -60, max: -12, step: 0.5, initial: Math.round(40 * Math.log10(tone.level)) / 2, compact: true,
       display: value => value.toFixed(1),
       onChange: value => { tone.level = 10 ** (value / 20); syncTone() },
     }),

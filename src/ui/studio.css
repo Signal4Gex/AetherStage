@@ -30,7 +30,7 @@ html, body, #app { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .transport-controls button { height: 42px; padding-inline: 8px; }
 .play { min-width: 83px; padding-inline: 7px; }
 .play-icon { display: inline-block; margin-right: 6px; width: 9px; height: 10px; border-left: 9px solid var(--cream); border-top: 5px solid transparent; border-bottom: 5px solid transparent; }
-.play.playing .play-icon { border: 0; border-inline: 3px solid var(--cyan); }
+.play.playing .play-icon { border: 0; border-inline: 3px solid var(--accent); }
 .stop i { display: inline-block; width: 8px; height: 8px; background: var(--cream); margin-right: 3px; }
 .digit { display: grid; gap: 3px; white-space: nowrap; }
 .digit small { color: var(--muted); }
@@ -81,7 +81,7 @@ html, body, #app { width: 100%; height: 100%; margin: 0; overflow: hidden; }
   background: linear-gradient(180deg, #35352f, #272821); border: 1px solid #12140e; border-top-color: #777361;
   box-shadow: 0 2px 3px #0007, inset 3px 0 var(--source-color), inset 0 1px #ffffff15;
 }
-.emitter-row.selected { background: linear-gradient(180deg, #303b33, #262f27); border-color: #609183; box-shadow: inset 4px 0 var(--source-color), 0 3px 4px #0009; }
+.emitter-row.selected { background: linear-gradient(180deg, #1b2a4a, var(--accent-fill)); border-color: var(--accent); box-shadow: inset 4px 0 var(--source-color), 0 3px 4px #0009; }
 .emitter-row.dragging { border-style: dashed; outline: 1px solid var(--ink); opacity: .7; }
 .emitter-select, .emitter-select:hover, .emitter-select[aria-pressed="true"] {
   white-space: normal; min-height: 49px; position: relative; width: 100%; padding: 2px 0 2px 2px; border: 0; background: none; box-shadow: none;
@@ -128,7 +128,7 @@ html, body, #app { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .camera-strip { display: flex; gap: 7px; flex-wrap: wrap; }
 .camera-strip button { background: #101b20; border-color: #2d4650; }
 .camera-strip button:hover { background: #203039; }
-.camera-strip button[aria-pressed=true] { background: #1d3236; }
+.camera-strip button[aria-pressed=true] { background: var(--accent-fill); }
 .view-tools { display: flex; gap: 4px; margin-left: auto; }
 .viewport-info { display: grid; gap: 3px; }
 .viewport-info h2 { letter-spacing: .045em; text-shadow: 0 1px 3px #000; }
@@ -259,7 +259,7 @@ html, body, #app { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .lane-ruler { height: var(--ruler-height, 31px); padding: 5px 9px; color: var(--muted); background: #2c3227; }
 .wave-label { display: flex; align-items: center; gap: 6px; width: 100%; height: var(--lane-height, 36px); min-height: 0; border: 0; border-bottom: 1px solid #42473b; border-radius: 0; box-shadow: inset 3px 0 var(--source-color); background: #252a23; padding: 0 8px; text-align: left; white-space: nowrap; }
 .wave-label:hover { background: #333b2e; }
-.wave-label[aria-pressed=true] { box-shadow: inset 4px 0 var(--source-color); background: #293b33; }
+.wave-label[aria-pressed=true] { box-shadow: inset 4px 0 var(--source-color); background: var(--accent-fill); }
 .wave-label i { color: var(--muted); font: 500 var(--floor) var(--mono); font-style: normal; }
 .wave-label span { overflow: hidden; text-overflow: ellipsis; }
 .wave-label.quiet { color: var(--muted); opacity: .8; }
