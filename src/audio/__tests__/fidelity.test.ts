@@ -125,3 +125,30 @@ it('applies master output and bass/treble shelves', () => {
   expect(Math.abs(level(1000, { output: 0, bass: 6, treble: 0 }) - level(1000))).toBeLessThan(0.6)
   expect(level(14000, { output: 0, bass: 0, treble: 6 }) - level(14000)).toBeGreaterThan(5)
 })
+
+it('limits loud bass without audible distortion', () => {
+  const { project } = stemProject()
+  project.master = { output: 12, bass: 3, treble: 0 }
+  const f = 55
+  const pcm = new Float32Array(RATE * 4)
+  for (let i = 0; i < pcm.length; i++) pcm[i] = 0.95 * Math.sin(2 * Math.PI * f * i / RATE)
+  const { left } = render(project, pcm, 3)
+  let s = 0
+  let c = 0
+  const from = RATE
+  for (let i = from; i < left.length; i++) {
+    s += left[i] * Math.sin(2 * Math.PI * f * i / RATE)
+    c += left[i] * Math.cos(2 * Math.PI * f * i / RATE)
+  }
+  const n = left.length - from
+  s *= 2 / n
+  c *= 2 / n
+  let residual = 0
+  let peak = 0
+  for (let i = from; i < left.length; i++) {
+    residual += (left[i] - s * Math.sin(2 * Math.PI * f * i / RATE) - c * Math.cos(2 * Math.PI * f * i / RATE)) ** 2
+    peak = Math.max(peak, Math.abs(left[i]))
+  }
+  expect(peak).toBeLessThanOrEqual(LIMIT_CEILING + 1e-6)
+  expect(Math.sqrt(residual / n) / (Math.hypot(s, c) / Math.SQRT2)).toBeLessThan(0.003)
+})

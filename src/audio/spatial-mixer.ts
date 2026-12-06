@@ -225,8 +225,17 @@ export class SpatialMixer {
   private readonly loudness: Loudness | undefined
   private readonly truePeak: StereoTruePeak | undefined
   private readonly fadeCoefficient: number
-  // Linked stereo peak limiter: instant attack, smooth release, -1 dBFS ceiling. Replaces a waveshaping knee.
+  // Linked stereo lookahead limiter, -1 dBFS ceiling. The signal is delayed 2 ms so gain can fall smoothly before
+  // a peak arrives, and the detected peak is held for 25 ms (longer than a bass cycle) so gain never ripples
+  // within a waveform, which is what makes plain fast limiters distort bass.
   private limit = 1
+  private readonly lookL: Float32Array
+  private readonly lookR: Float32Array
+  private lookIndex = 0
+  private held = 0
+  private holdLeft = 0
+  private readonly holdFrames: number
+  private readonly attack: number
   private readonly bassL = new Biquad()
   private readonly bassR = new Biquad()
   private readonly trebleL = new Biquad()
@@ -265,7 +274,12 @@ export class SpatialMixer {
     this.loudness = meters ? new Loudness(rate) : undefined
     this.truePeak = meters ? new StereoTruePeak() : undefined
     this.fadeCoefficient = smoothing(0.012, rate)
-    this.release = smoothing(0.08, rate)
+    this.release = smoothing(0.25, rate)
+    this.attack = smoothing(0.0004, rate)
+    this.holdFrames = Math.round(0.025 * rate)
+    const look = Math.round(0.002 * rate)
+    this.lookL = new Float32Array(look)
+    this.lookR = new Float32Array(look)
   }
 
   /** Position of the stem read head within the loop, in seconds. */
@@ -288,6 +302,10 @@ export class SpatialMixer {
       this.reverb.reset()
       this.loudness?.reset()
       this.truePeak?.reset()
+      this.lookL.fill(0)
+      this.lookR.fill(0)
+      this.held = this.holdLeft = 0
+      this.limit = 1
       for (let i = 0; i < this.voices.length; i++) {
         this.voices[i].reset()
         this.voices[i].kind = INACTIVE
@@ -343,6 +361,8 @@ export class SpatialMixer {
       const playing = this.playing && this.beat < this.finishBeat && frame < contentFrames
       if (this.masterGain < 1e-6 && !playing && !includeTail) {
         left[frame] = right[frame] = 0
+        this.lookL[this.lookIndex] = this.lookR[this.lookIndex] = 0
+        this.lookIndex = (this.lookIndex + 1) % this.lookL.length
         continue
       }
       let l = 0
@@ -379,10 +399,20 @@ export class SpatialMixer {
       l = this.trebleL.tick(this.bassL.tick(l)) * this.outputGain
       r = this.trebleR.tick(this.bassR.tick(r)) * this.outputGain
       const peak = Math.max(Math.abs(l), Math.abs(r))
-      const needed = peak > LIMIT_CEILING ? LIMIT_CEILING / peak : 1
-      this.limit = Math.min(needed, this.limit + this.release * (1 - this.limit))
-      l *= this.limit
-      r *= this.limit
+      if (peak >= this.held) {
+        this.held = peak
+        this.holdLeft = this.holdFrames
+      } else if (--this.holdLeft <= 0) this.held = peak
+      const needed = this.held > LIMIT_CEILING ? LIMIT_CEILING / this.held : 1
+      this.limit += (needed < this.limit ? this.attack : this.release) * (needed - this.limit)
+      const delayedL = this.lookL[this.lookIndex]
+      const delayedR = this.lookR[this.lookIndex]
+      this.lookL[this.lookIndex] = l
+      this.lookR[this.lookIndex] = r
+      this.lookIndex = (this.lookIndex + 1) % this.lookL.length
+      // The smoothed gain lands within the lookahead; the clamp only catches the rare residue.
+      l = Math.max(-LIMIT_CEILING, Math.min(LIMIT_CEILING, delayedL * this.limit))
+      r = Math.max(-LIMIT_CEILING, Math.min(LIMIT_CEILING, delayedR * this.limit))
       left[frame] = l
       right[frame] = r
       this.loudness?.tick(l, r)
