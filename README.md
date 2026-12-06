@@ -13,7 +13,7 @@ npm run dev
 
 Open the localhost URL that Vite prints and press **Play** to start the built-in four-emitter composition. Headphones reproduce the binaural cues. Drag an emitter or the listener to reposition it. Hold Shift to change elevation. Click the viewport to focus it, then use W/A/D and Shift+S to move the listener, Q/E to change height, the arrow keys to turn, or Z/C to roll. Keys 1–5 switch cameras, F frames the selected emitter, and H opens the shortcut sheet. Click or drag the arrangement ruler or waveforms to scrub playback.
 
-Drop WAV, MP3, OGG, or FLAC stems on the viewport to place them in the room. **BOUNCE 24-BIT WAV** renders one loop and its reverb tail at 24-bit PCM, 48 kHz stereo. A live mic starts muted for feedback protection. Offline export includes procedural instruments and imported stems.
+Drop MP3, WAV, FLAC, M4A/AAC, OGG, OPUS or WEBM songs on the viewport to place them in the room. **BOUNCE** renders the arrangement and its reverb tail as a 320 kbps MP3 or 24-bit / 48 kHz WAV (switch beside the button). A live mic starts muted for feedback protection. Offline export includes procedural instruments and imported stems.
 
 ## Verification and production preview
 

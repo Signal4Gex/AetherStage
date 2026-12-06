@@ -188,6 +188,7 @@ export function mountStudio(root: HTMLElement) {
         <dt>Elevate / roll listener</dt><dd><kbd>Q</kbd> / <kbd>E</kbd> · <kbd>Z</kbd> / <kbd>C</kbd></dd>
         <dt>Toggle this sheet</dt><dd><kbd>H</kbd> / <kbd>?</kbd></dd>
       </dl>
+      <p class="credits">MP3 export uses LAME via @breezystack/lamejs, licensed LGPL-3.0; source at github.com/shijinyu/lamejs. See THIRD_PARTY_NOTICES.md.</p>
     </section>
     <div class="toast" data-el="toast" role="status" hidden></div>`
 
