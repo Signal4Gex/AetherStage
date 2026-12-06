@@ -52,7 +52,7 @@ export function cubic(before: number, x0: number, x1: number, after: number, t: 
   return ((c3 * t + c2) * t + c1) * t + x0
 }
 
-type Filter = 'lowpass' | 'highpass' | 'bandpass' | 'highshelf' | 'peak'
+type Filter = 'lowpass' | 'highpass' | 'bandpass' | 'lowshelf' | 'highshelf' | 'peak'
 
 /** Transposed direct form II. Coefficients follow the Audio EQ Cookbook. */
 export class Biquad {
@@ -77,8 +77,15 @@ export class Biquad {
     const c = Math.cos(w)
     const s = Math.sin(w)
     const alpha = s / (2 * q)
-    const a = kind === 'highshelf' || kind === 'peak' ? 10 ** (db / 40) : 1
-    if (kind === 'highshelf') {
+    const a = kind === 'highshelf' || kind === 'lowshelf' || kind === 'peak' ? 10 ** (db / 40) : 1
+    if (kind === 'lowshelf') {
+      const p = a + 1
+      const m = a - 1
+      const beta = Math.sqrt(2 * a) * s
+      const d = p + m * c + beta
+      this.set(a * (p - m * c + beta) / d, 2 * a * (m - p * c) / d,
+        a * (p - m * c - beta) / d, -2 * (m + p * c) / d, (p + m * c - beta) / d)
+    } else if (kind === 'highshelf') {
       const p = a + 1
       const m = a - 1
       const beta = Math.sqrt(2 * a) * s

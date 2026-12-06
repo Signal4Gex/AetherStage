@@ -8,7 +8,7 @@ import { SwitchBank } from './controls/SwitchBank'
 import { AUDIO_ACCEPT, AudioEngine } from '../audio/engine'
 import { bounceMp3, bounceWav, type ExportFormat } from '../audio/exporter'
 import { instruments, type Instrument } from '../audio/synthesizers'
-import { arrangementBars, bandDecay, createDemo, createEmitter, emitterMotion, MAX_EMITTERS, positionEmitter, type Emitter, type Project } from '../studio/project'
+import { arrangementBars, bandDecay, createDemo, MASTER_DEFAULTS, createEmitter, emitterMotion, MAX_EMITTERS, positionEmitter, type Emitter, type Project } from '../studio/project'
 import { AcousticScene, type CameraView } from '../viewport/AcousticScene'
 import { asDecibels, levelLabel, PeakBar, StereoScope } from './meters'
 import { Timeline } from './timeline'
@@ -111,6 +111,11 @@ export function mountStudio(root: HTMLElement) {
       </section>
       <aside class="panel mastering metal" aria-label="Mastering and acoustic telemetry">
         <div class="panel-heading rail-heading"><h2>MASTER BUS</h2><span class="stereo-tag">L / R</span></div>
+        <div class="master-knobs" role="group" aria-label="Master output and tone">
+          <div data-el="master-output" title="Master volume for playback and exports (the limiter keeps peaks below -1 dBFS)"></div>
+          <div data-el="master-bass" title="Low shelf at 105 Hz"></div>
+          <div data-el="master-treble" title="High shelf at 7.5 kHz"></div>
+        </div>
         <div class="vu-pair">
           <div class="vu-housing"><canvas class="vu-left" data-el="vu-left" aria-label="Left VU needle meter"></canvas></div>
           <div class="vu-housing"><canvas class="vu-right" data-el="vu-right" aria-label="Right VU needle meter"></canvas></div>
@@ -328,6 +333,28 @@ export function mountStudio(root: HTMLElement) {
     cameraBank.disable()
     console.info('AetherStage viewport unavailable', error)
   }
+
+  // Master output and tone, remembered between visits.
+  const savedMaster = (() => {
+    try { return { ...MASTER_DEFAULTS, ...JSON.parse(localStorage.getItem('aetherstage.master') ?? '{}') } } catch { return { ...MASTER_DEFAULTS } }
+  })()
+  const master: NonNullable<Project['master']> = project.master = {
+    output: Math.round(clamp(Number(savedMaster.output) || 0, -24, 12)),
+    bass: Math.round(clamp(Number(savedMaster.bass) || 0, -6, 12)),
+    treble: Math.round(clamp(Number(savedMaster.treble) || 0, -6, 9)),
+  }
+  const masterKnob = (key: keyof typeof master, label: string, min: number, max: number) => new RotaryKnob(element(`master-${key}`), {
+    label, min, max, step: 1, initial: master[key], compact: true, color: 'var(--amber)',
+    display: value => `${value > 0 ? '+' : value < 0 ? '−' : ''}${Math.abs(value).toFixed(0)}`,
+    onChange: value => {
+      master[key] = value
+      localStorage.setItem('aetherstage.master', JSON.stringify(master))
+      syncAudio(true)
+    },
+  })
+  masterKnob('output', 'OUT', -24, 12)
+  masterKnob('bass', 'BASS', -6, 12)
+  masterKnob('treble', 'TREB', -6, 9)
 
   // Binaural beat generator: a pure tone at the carrier in the left ear and carrier + beat in the right.
   type BeatPreset = '2' | '6' | '10' | '18' | '40'
@@ -566,6 +593,8 @@ export function mountStudio(root: HTMLElement) {
         const stem = await engine.decode(file)
         if (disposed) return
         const emitter = createEmitter(project, file.name.replace(/\.[^.]+$/, ''), { kind: 'stem', stem })
+        // Songs arrive already mixed and mastered: start them at unity rather than the synth level.
+        emitter.gain = 1
         if (point) emitter.center = contain({ ...point, x: point.x + 0.24 * loaded }, project.room)
         engine.installStem(emitter.slot, stem)
         insert(emitter)

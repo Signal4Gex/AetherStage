@@ -3,7 +3,7 @@ import { airCutoff, binaural, clamp, distanceGain, dopplerRatio, headRelative, S
 import { decayProfile, emitterMotion, MAX_EMITTERS, type Project } from '../studio/project'
 import { instrumentIds } from './synthesizers'
 
-export enum Master { Playing, Epoch, Bpm, Beats, Scale, Low, High, Wet, StartBeat, Loop, ToneLevel, ToneLeft, ToneRight, Size }
+export enum Master { Playing, Epoch, Bpm, Beats, Scale, Low, High, Wet, StartBeat, Loop, ToneLevel, ToneLeft, ToneRight, Output, Bass, Treble, Size }
 export enum Voice { Kind, Gain, Ratio, Delay, Air, Itd, ShelfL, ShelfR, Notch, NotchDb, Peak, Doppler, Size }
 export enum Tap { Delay, GainL, GainR, Air, Low, High, Size }
 export const TAP_COUNT = 6
@@ -33,6 +33,10 @@ export function packScene(
   target[Master.ToneLeft] = left
   target[Master.ToneRight] = left + difference
   target[Master.ToneLevel] = tone?.enabled ? tone.level : 0
+  const master = project.master
+  target[Master.Output] = master?.output ?? 0
+  target[Master.Bass] = master?.bass ?? 0
+  target[Master.Treble] = master?.treble ?? 0
   target[Master.Beats] = project.bars * 4
   target[Master.Scale] = profile.scale
   target[Master.Low] = profile.low

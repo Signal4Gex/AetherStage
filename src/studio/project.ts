@@ -33,6 +33,8 @@ export interface Emitter {
 
 export interface Project {
   tone?: { enabled: boolean; carrier: number; difference: number; level: number }
+  /** Master output gain and tone in dB, applied after the room and before the limiter (so exports match). */
+  master?: { output: number; bass: number; treble: number }
   bpm: number
   bars: number
   loop: boolean
@@ -61,6 +63,9 @@ export function barsForStems(project: Project) {
 export function arrangementBars(project: Project, userBars: number) {
   return Math.max(userBars, barsForStems(project))
 }
+
+/** Studio defaults: +6 dB makes a placed song play near its original loudness; a little bass warmth for headphones. */
+export const MASTER_DEFAULTS = { output: 6, bass: 3, treble: 0 }
 
 export const emitterColors = ['#00f5d4', '#9b82ff', '#ffad42', '#57a7ff', '#ff82ac', '#b8eb73']
 

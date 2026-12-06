@@ -112,3 +112,16 @@ it('limits an overdriven source cleanly below -1 dBFS', () => {
   expect(peak).toBeGreaterThan(LIMIT_CEILING * 0.9)
   expect(distortion(left, RATE / 2)).toBeLessThan(0.01)
 })
+
+it('applies master output and bass/treble shelves', () => {
+  const level = (f: number, master?: Project['master']) => {
+    const { project } = stemProject()
+    project.master = master
+    const { left, right } = render(project, tone(f, 0.1, 2), 1.5)
+    return db((rms(left, RATE / 2) + rms(right, RATE / 2)) / 2)
+  }
+  expect(level(1000, { output: 6, bass: 0, treble: 0 }) - level(1000)).toBeCloseTo(6, 1)
+  expect(level(50, { output: 0, bass: 6, treble: 0 }) - level(50)).toBeGreaterThan(5)
+  expect(Math.abs(level(1000, { output: 0, bass: 6, treble: 0 }) - level(1000))).toBeLessThan(0.6)
+  expect(level(14000, { output: 0, bass: 0, treble: 6 }) - level(14000)).toBeGreaterThan(5)
+})

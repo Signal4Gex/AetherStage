@@ -227,6 +227,14 @@ export class SpatialMixer {
   private readonly fadeCoefficient: number
   // Linked stereo peak limiter: instant attack, smooth release, -1 dBFS ceiling. Replaces a waveshaping knee.
   private limit = 1
+  private readonly bassL = new Biquad()
+  private readonly bassR = new Biquad()
+  private readonly trebleL = new Biquad()
+  private readonly trebleR = new Biquad()
+  private bassDb = NaN
+  private trebleDb = NaN
+  private outputGain = 1
+  private outputTarget = 1
   private readonly release: number
   private toneGain = 0
   private toneTarget = 0
@@ -286,6 +294,20 @@ export class SpatialMixer {
       }
     }
     this.toneTarget = data[offset + Master.ToneLevel]
+    this.outputTarget = 10 ** (data[offset + Master.Output] / 20)
+    if (reset) this.outputGain = this.outputTarget
+    const bass = data[offset + Master.Bass]
+    const treble = data[offset + Master.Treble]
+    if (bass !== this.bassDb) {
+      this.bassDb = bass
+      this.bassL.tune('lowshelf', this.rate, 105, Math.SQRT1_2, bass)
+      this.bassR.tune('lowshelf', this.rate, 105, Math.SQRT1_2, bass)
+    }
+    if (treble !== this.trebleDb) {
+      this.trebleDb = treble
+      this.trebleL.tune('highshelf', this.rate, 7_500, Math.SQRT1_2, treble)
+      this.trebleR.tune('highshelf', this.rate, 7_500, Math.SQRT1_2, treble)
+    }
     this.stepL = Math.min(0.495, data[offset + Master.ToneLeft] / this.rate)
     this.stepR = Math.min(0.495, data[offset + Master.ToneRight] / this.rate)
     if (reset) {
@@ -353,6 +375,9 @@ export class SpatialMixer {
       this.masterGain += this.fadeCoefficient * (Number(playing || includeTail) - this.masterGain)
       l = (l + this.wet * this.reverb.left) * this.masterGain
       r = (r + this.wet * this.reverb.right) * this.masterGain
+      this.outputGain += this.fadeCoefficient * (this.outputTarget - this.outputGain)
+      l = this.trebleL.tick(this.bassL.tick(l)) * this.outputGain
+      r = this.trebleR.tick(this.bassR.tick(r)) * this.outputGain
       const peak = Math.max(Math.abs(l), Math.abs(r))
       const needed = peak > LIMIT_CEILING ? LIMIT_CEILING / peak : 1
       this.limit = Math.min(needed, this.limit + this.release * (1 - this.limit))
