@@ -2,10 +2,9 @@ import { clamp } from '../acoustics/raytracer'
 import { VOICE_METER_OFFSET } from '../audio/parameters'
 import type { Emitter, Project } from '../studio/project'
 import { NumericPill } from './controls/NumericPill'
+import { canvasFont, fontPixels } from './typography'
 
 const previewBeats = 16
-const rulerHeight = 22
-const maxRowHeight = 38
 const historyBins = 2048
 
 export class Timeline {
@@ -27,8 +26,13 @@ export class Timeline {
   private currentBeat = 0
   private selected = 0
   private lastLivePaint = 0
+  /** Canvas text metrics, derived from the type tokens on resize and font load (never per frame). */
+  private font = ''
+  private ruler = 31
+  private minRow = 36
+  private maxRow = 54
 
-  constructor(host: HTMLElement, private readonly project: Project, private readonly seek: (beat: number) => void,
+  constructor(private readonly host: HTMLElement, private readonly project: Project, private readonly seek: (beat: number) => void,
     private readonly select: (slot: number) => void, changeLength: (bars: number) => void) {
     host.innerHTML = `
       <div class="panel-heading timeline-heading">
@@ -81,8 +85,9 @@ export class Timeline {
       event.preventDefault()
       this.seek(clamp(beat, 0, this.project.bars * 4 - 0.01))
     })
-    this.observer = new ResizeObserver(() => this.invalidate())
+    this.observer = new ResizeObserver(() => this.measureText())
     this.observer.observe(this.viewport)
+    void document.fonts.ready.then(() => this.measureText())
     this.refresh()
   }
 
@@ -94,6 +99,7 @@ export class Timeline {
     this.labels.replaceChildren(...this.project.emitters.map((emitter, index) => {
       const label = document.createElement('button')
       label.type = 'button'
+      label.title = emitter.name
       label.className = 'wave-label'
       label.dataset.slot = String(emitter.slot)
       label.style.setProperty('--source-color', emitter.color)
@@ -114,6 +120,17 @@ export class Timeline {
     if (this.selected === slot) return
     this.selected = slot
     for (const label of this.labels.children) label.setAttribute('aria-pressed', String(Number((label as HTMLElement).dataset.slot) === slot))
+    this.invalidate()
+  }
+
+  private measureText() {
+    if (!this.paint) return
+    this.font = canvasFont(this.paint)
+    const text = fontPixels(this.font)
+    this.ruler = Math.round(text * 2.1)
+    this.minRow = Math.round(text * 2.4)
+    this.maxRow = Math.round(text * 3.6)
+    this.host.style.setProperty('--ruler-height', `${this.ruler}px`)
     this.invalidate()
   }
 
@@ -149,10 +166,12 @@ export class Timeline {
     const ctx = this.paint
     if (!ctx) return
     const { emitters, bars } = this.project
+    if (!this.font) this.measureText()
+    const { ruler } = this
     const width = Math.max(1, this.track.clientWidth)
-    this.rowHeight = clamp(Math.floor((this.viewport.clientHeight - rulerHeight) / Math.max(1, emitters.length)), 23, maxRowHeight)
+    this.rowHeight = clamp(Math.floor((this.viewport.clientHeight - ruler) / Math.max(1, emitters.length)), this.minRow, this.maxRow)
     this.labels.style.setProperty('--lane-height', `${this.rowHeight}px`)
-    const height = Math.max(this.viewport.clientHeight, rulerHeight + emitters.length * this.rowHeight)
+    const height = Math.max(this.viewport.clientHeight, ruler + emitters.length * this.rowHeight)
     this.track.style.height = `${height}px`
     const dpr = Math.min(devicePixelRatio || 1, 1.5)
     this.canvas.width = Math.round(width * dpr)
@@ -161,31 +180,34 @@ export class Timeline {
     const beats = bars * 4
     const pixelsPerBeat = width / beats
     const solo = emitters.some(emitter => emitter.solo)
-    ctx.fillStyle = '#080d15'
+    ctx.fillStyle = '#111a17'
     ctx.fillRect(0, 0, width, height)
-    ctx.font = '9px monospace'
+    ctx.font = this.font
+    ctx.textBaseline = 'middle'
     for (let i = 0; i < emitters.length; i++) {
-      const y = rulerHeight + this.rowHeight * i
-      ctx.fillStyle = emitters[i].slot === this.selected ? '#132031' : i % 2 ? '#0b111a' : '#0d1420'
+      const y = ruler + this.rowHeight * i
+      ctx.fillStyle = emitters[i].slot === this.selected ? '#1a2c25' : i % 2 ? '#19221e' : '#151f1c'
       ctx.fillRect(0, y, width, this.rowHeight - 1)
     }
-    ctx.fillStyle = '#101722'
-    ctx.fillRect(0, 0, width, rulerHeight)
+    ctx.fillStyle = '#25302b'
+    ctx.fillRect(0, 0, width, ruler)
+    // Label every bar that leaves room for the widest number, so labels never overlap at any zoom.
+    const labelEvery = Math.max(1, Math.ceil((ctx.measureText(String(bars).padStart(2, '0')).width + 14) / (4 * pixelsPerBeat)))
     for (let beat = 0; beat < beats; beat++) {
       const barLine = beat % 4 === 0
       if (!barLine && pixelsPerBeat < 7) continue
       const x = Math.round(beat * pixelsPerBeat)
-      ctx.fillStyle = barLine ? '#314258' : '#1c293a'
-      ctx.fillRect(x, barLine ? 15 : 18, 1, height)
-      if (barLine && (beat / 4) % Math.max(1, Math.ceil(22 / (4 * pixelsPerBeat))) === 0) {
-        ctx.fillStyle = '#93a7bd'
-        ctx.fillText(String(beat / 4 + 1).padStart(2, '0') + '.1', x + 4, 11)
+      ctx.fillStyle = barLine ? '#47584d' : '#2b3c33'
+      ctx.fillRect(x, barLine ? 0 : Math.round(ruler * 0.7), 1, height)
+      if (barLine && (beat / 4) % labelEvery === 0) {
+        ctx.fillStyle = '#bfc2c2'
+        ctx.fillText(String(beat / 4 + 1).padStart(2, '0'), x + 6, ruler / 2)
       }
     }
 
     for (let index = 0; index < emitters.length; index++) {
       const emitter = emitters[index]
-      const y = rulerHeight + this.rowHeight * index
+      const y = ruler + this.rowHeight * index
       const weak = emitter.mute || (solo && !emitter.solo)
       const data = this.levels(emitter, beats)
       if (data) {
@@ -220,7 +242,7 @@ export class Timeline {
       if (emitter.path !== 'static') {
         const period = 8 / emitter.speed
         ctx.globalAlpha = weak ? 0.3 : 0.72
-        ctx.fillStyle = '#a88af7'
+        ctx.fillStyle = '#ffca81'
         for (let next = period; next < beats + 0.001; next += period) {
           const x = Math.min(width - 1, Math.round(next * pixelsPerBeat))
           ctx.fillRect(x, y + 2, 1, this.rowHeight - 5)

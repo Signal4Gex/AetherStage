@@ -35,7 +35,8 @@ interface SceneOptions {
 }
 
 const pathSamples = 112
-const labelOffsets = [-15, 5, -28, 18, -41, 31, -54, 44]
+/** Candidate label tops relative to the projected point, in label heights (above, below, further out). */
+const labelOffsets = [-1.25, 0.4, -2.35, 1.5, -3.45, 2.6, -4.55, 3.7]
 const visualEarOffset = HEAD_RADIUS * 3.3
 const movement = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'KeyZ', 'KeyC', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'])
 
@@ -68,6 +69,14 @@ export class AcousticScene {
   private readonly screenPoint = new Vector3()
   private readonly labelBounds = new Float32Array((MAX_EMITTERS + 1) * 3)
   private labelCount = 0
+  /** Label layout in CSS px, measured from the label font on resize: average glyph width, box height and padding. */
+  private labelGlyph = 8
+  private labelHeight = 26
+  private labelPadding = 20
+  /** Screen bands kept clear of labels: the HUD across the top and the spectrum/hints along the bottom. */
+  private labelTop = 45
+  private labelBottom = 12
+  private readonly labelMeasure = document.createElement('canvas').getContext('2d')
   private readonly look = new Euler(0, 0, 0, 'YXZ')
   private readonly earLeft = new Vector3()
   private readonly earRight = new Vector3()
@@ -214,6 +223,7 @@ export class AcousticScene {
       camera.updateProjectionMatrix()
     }
     this.updateOrthographic()
+    this.measureLabels()
     if (first) this.resetCamera()
     else if (this.orbitFit !== previousFit) {
       this.orbitCamera.position.sub(this.orbit.target).multiplyScalar(this.orbitFit / previousFit).add(this.orbit.target)
@@ -353,25 +363,45 @@ export class AcousticScene {
     this.hits.commit()
   }
 
+  /** Keeps labels out of the top `top` px and bottom `bottom` px of the viewport (overlaid controls). */
+  setLabelInsets(top: number, bottom: number) {
+    this.labelTop = Math.max(0, top)
+    this.labelBottom = Math.max(0, bottom)
+  }
+
+  private measureLabels() {
+    const style = getComputedStyle(this.headLabel)
+    const size = parseFloat(style.fontSize) || 16
+    if (this.labelMeasure) {
+      this.labelMeasure.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`
+      const sample = 'Sub-Bass Anchor · 12.4 m · −50°'
+      this.labelGlyph = this.labelMeasure.measureText(sample).width / sample.length
+    }
+    this.labelHeight = Math.ceil(size * 1.2 + (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0))
+    this.labelPadding = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0) + (parseFloat(style.borderLeftWidth) || 0) + 4
+  }
+
   private labelAt(label: HTMLElement, point: Vector3, low = false) {
     const projected = this.screenPoint.copy(point).project(this.camera)
     const x = (projected.x + 1) * this.frameWidth * 0.5
     const y = (1 - projected.y) * this.frameHeight * 0.5
-    if (projected.z <= -1 || projected.z >= 1 || x < 8 || x > this.frameWidth - 8 || y < 45 || y > this.frameHeight - 12) {
+    const floor = this.frameHeight - this.labelBottom
+    if (projected.z <= -1 || projected.z >= 1 || x < 8 || x > this.frameWidth - 8 || y < 8 || y > this.frameHeight - 8) {
       label.hidden = true
       return
     }
-    const width = (label.textContent?.length ?? 0) * 6.25
+    const width = (label.textContent?.length ?? 0) * this.labelGlyph + this.labelPadding
+    const height = this.labelHeight
     const flip = x + width + 19 > this.frameWidth && x > this.frameWidth * 0.52
     const left = clamp(flip ? x - width - 16 : x + 16, 5, Math.max(5, this.frameWidth - width - 5))
     for (let i = 0; i < labelOffsets.length; i++) {
       const index = low && i < 2 ? 1 - i : i
-      const top = Math.round(y + labelOffsets[index])
-      if (top < 43 || top > this.frameHeight - 25) continue
+      const top = Math.round(y + labelOffsets[index] * height)
+      if (top < this.labelTop || top + height > floor) continue
       let overlap = false
       for (let j = 0; j < this.labelCount; j++) {
         const offset = j * 3
-        if (Math.abs(top - this.labelBounds[offset + 2]) < 12 &&
+        if (Math.abs(top - this.labelBounds[offset + 2]) < height + 2 &&
             left < this.labelBounds[offset + 1] + 7 && left + width + 7 > this.labelBounds[offset]) {
           overlap = true
           break
@@ -383,7 +413,7 @@ export class AcousticScene {
       this.labelBounds[offset + 1] = left + width
       this.labelBounds[offset + 2] = top
       const dx = x - (flip ? left + width : left)
-      const dy = y - (top + 5)
+      const dy = y - (top + height / 2)
       label.hidden = false
       label.classList.toggle('tag-left', flip)
       label.style.transform = `translate3d(${Math.round(left)}px,${top}px,0)`

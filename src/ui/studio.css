@@ -80,13 +80,14 @@ html, body, #app { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .emitter-row.selected { background: linear-gradient(180deg, #303b33, #262f27); border-color: #609183; box-shadow: inset 4px 0 var(--source-color), 0 3px 4px #0009; }
 .emitter-row.dragging { border-style: dashed; outline: 1px solid var(--ink); opacity: .7; }
 .emitter-select, .emitter-select:hover, .emitter-select[aria-pressed="true"] {
-  min-height: 49px; position: relative; width: 100%; padding: 2px 0 2px 2px; border: 0; background: none; box-shadow: none;
+  white-space: normal; min-height: 49px; position: relative; width: 100%; padding: 2px 0 2px 2px; border: 0; background: none; box-shadow: none;
   display: flex; align-items: center; gap: 8px; text-align: left; min-width: 0;
 }
 .emitter-select:hover strong { text-decoration: underline; text-underline-offset: 3px; }
 .emitter-meta { display: grid; gap: 2px; min-width: 0; }
-.emitter-meta strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; }
-.emitter-meta small { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Names wrap rather than clip; a strip grows taller for a long name. */
+.emitter-meta strong { overflow-wrap: anywhere; font-weight: 700; }
+.emitter-meta small { color: var(--muted); overflow-wrap: anywhere; }
 .channel-meter { position: relative; width: 10px; height: 47px; flex: none; overflow: hidden; background: #111511; box-shadow: 0 0 0 1px #0008; }
 .channel-meter::after { content: ''; position: absolute; inset: 0; background: repeating-linear-gradient(0deg, #111511e6 0 1px, transparent 1px 4px); }
 .channel-meter i { position: absolute; inset: 0; transform: scaleY(0); transform-origin: bottom; background: linear-gradient(#fff5c0, var(--source-color) 31%, color-mix(in srgb, var(--source-color), #122024 45%)); }
@@ -134,7 +135,9 @@ html, body, #app { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .acoustics h3 { margin-bottom: 4px; }
 .meter-label { display: flex; align-items: baseline; justify-content: space-between; gap: 5px; }
 .acoustics output, .mastering output { color: var(--readout); font-size: var(--value); }
+.acoustics .meter-label { flex-wrap: wrap; }
 .acoustics .meter-label > * { white-space: nowrap; }
+.acoustics .meter-label > output { margin-left: auto; }
 .acoustics .meter-label:last-of-type output { font-size: var(--label); }
 .load-track { height: 3px; margin: 3px 0 7px; background: #344856; }
 .load-track i { display: block; height: 100%; width: 0; background: var(--cyan); transition: width 120ms linear; }
@@ -229,7 +232,7 @@ html, body, #app { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .timeline-config .number-pill { min-width: 46px; }
 .timeline-legend i { height: 11px; width: 5px; border-top: 2px solid var(--readout); border-right: 1px solid var(--readout); }
 .arrangement-scroll { flex: 1; min-height: 0; overflow: auto; border: 1px solid #10150f; box-shadow: 0 1px #666755; scrollbar-width: thin; scrollbar-color: #7c7960 #151817; }
-.arrangement-inner { display: grid; grid-template-columns: clamp(150px, 11vw, 190px) minmax(0, 1fr); min-height: 100%; width: 100%; }
+.arrangement-inner { display: grid; grid-template-columns: clamp(172px, 11vw, 200px) minmax(0, 1fr); min-height: 100%; width: 100%; }
 .lane-console { background: #242a21; border-right: 1px solid #484e3f; position: sticky; left: 0; z-index: 2; }
 .lane-ruler { height: var(--ruler-height, 31px); padding: 5px 9px; color: var(--muted); background: #2c3227; }
 .wave-label { display: flex; align-items: center; gap: 6px; width: 100%; height: var(--lane-height, 36px); min-height: 0; border: 0; border-bottom: 1px solid #42473b; border-radius: 0; box-shadow: inset 3px 0 var(--source-color); background: #252a23; padding: 0 8px; text-align: left; white-space: nowrap; }
@@ -258,25 +261,36 @@ html, body, #app { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 
 /* Compact layouts: the page still never scrolls. Rails, deck and timeline scroll inside their panels. */
 @media (max-width: 1815px), (max-height: 849px) {
-  .transport { padding-block: 5px; }
+  .transport { padding-block: 4px; min-height: 0; }
+  .transport-controls button { height: 38px; }
+  .time-digit, .format-digit { height: 54px; }
+  .export-button { height: 44px; }
   .chassis-badge h1 { font-size: var(--heading); }
   .transport-end { margin-left: auto; }
   .bottom-deck { grid-template-columns: clamp(540px, 40vw, 650px) minmax(0, 1fr); }
   .viewport-panel { display: flex; flex-direction: column; gap: 8px; }
   .viewport { flex: 1; height: auto; min-height: 0; }
-  .acoustics {
-    position: static; width: auto; flex: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; gap: 2px 18px; padding: 6px 11px;
+  /* The acoustic card leaves the window and becomes a two-row strip under it. */
+  .viewport-panel .acoustics {
+    position: static; width: auto; flex: none; display: grid; grid-template-columns: max-content repeat(3, minmax(0, 1fr));
+    align-items: baseline; gap: 0 22px; padding: 4px 11px;
   }
-  .acoustics h3 { grid-column: 1 / -1; margin: 0; }
-  .acoustics .bands { grid-column: 1 / -1; grid-template-columns: repeat(3, auto); justify-content: space-between; }
-  .acoustics .band-heading, .acoustics .band-track { display: none; }
+  .viewport-panel .acoustics h3 { grid-row: span 2; align-self: center; margin: 0; }
+  .viewport-panel .acoustics .load-track { display: none; }
+  .viewport-panel .acoustics .bands { grid-column: 2 / -1; grid-template-columns: repeat(3, max-content minmax(0, 1fr) max-content); gap: 0 10px; }
+  .viewport-panel .acoustics .bands > span:not(.band-heading) { padding-left: 12px; }
+  .viewport-panel .acoustics .bands > span:nth-child(4) { padding-left: 0; }
+  .viewport-panel .acoustics .band-heading, .viewport-panel .acoustics .band-track { display: none; }
 }
 @media (max-width: 1500px) {
-  .work-grid { grid-template-columns: 232px minmax(0, 1fr) 262px; }
+  .work-grid { grid-template-columns: 262px minmax(0, 1fr) 278px; }
   .level-instrument { grid-template-columns: 70px minmax(0, 1fr); }
 }
+/* Smallest layouts: studio.ts moves the acoustic card into the right rail so the window keeps its height. */
+.mastering .acoustics { position: static; width: auto; flex: none; padding: 8px 9px; }
 @media (max-width: 1500px), (max-height: 800px) {
-  #app { --dock: clamp(214px, 30vh, 250px); }
+  /* Tall enough for the whole deck (knobs, path bank, X/Y/Z) so it never scrolls. */
+  #app { --dock: 256px; }
   .vu-housing { height: 78px; }
   .stereo-peak { height: 96px; }
   .transport-controls button { height: 38px; }

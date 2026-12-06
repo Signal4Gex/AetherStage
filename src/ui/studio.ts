@@ -315,6 +315,24 @@ export function mountStudio(root: HTMLElement) {
     console.info('AetherStage viewport unavailable', error)
   }
 
+  // At the smallest layouts the acoustic card moves from under the window into the right rail (see studio.css).
+  const acousticCard = root.querySelector<HTMLElement>('.acoustics')!
+  const cardHome = acousticCard.parentElement!
+  const smallLayout = matchMedia('(max-width: 1500px), (max-height: 800px)')
+  const placeCard = () => {
+    if (smallLayout.matches) root.querySelector('.mastering')!.append(acousticCard)
+    else cardHome.append(acousticCard)
+  }
+  smallLayout.addEventListener('change', placeCard, { signal })
+  placeCard()
+
+  // Keep 3D labels clear of the controls overlaid on the window: the HUD at the top, the hint and spectrum at the bottom.
+  const hud = viewport.querySelector<HTMLElement>('.viewport-hud')!
+  const hint = viewport.querySelector<HTMLElement>('.viewport-hint')!
+  const labelInsets = new ResizeObserver(() => scene?.setLabelInsets(hud.offsetTop + hud.offsetHeight + 6, viewport.clientHeight - hint.offsetTop + 4))
+  labelInsets.observe(hud)
+  labelInsets.observe(viewport)
+
   function showToast(message: string) {
     clearTimeout(toastTimer)
     toast.textContent = message
@@ -858,6 +876,7 @@ export function mountStudio(root: HTMLElement) {
     clearTimeout(toastTimer)
     cancelAnimationFrame(frame)
     timeline.dispose()
+    labelInsets.disconnect()
     scene?.dispose()
     void engine.dispose()
   }
