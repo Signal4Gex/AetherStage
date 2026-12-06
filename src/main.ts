@@ -1,8 +1,6 @@
-import '@fontsource/ibm-plex-mono/500.css'
-import '@fontsource/ibm-plex-mono/600.css'
-import '@fontsource/ibm-plex-sans-condensed/500.css'
-import '@fontsource/ibm-plex-sans-condensed/600.css'
-import '@fontsource/ibm-plex-sans-condensed/700.css'
+import '@fontsource-variable/inter/wght.css'
+import '@fontsource-variable/jetbrains-mono/wght.css'
+import '@fontsource-variable/space-grotesk/wght.css'
 import './ui/controls/hardware.css'
 import './ui/tokens.css'
 import './ui/studio.css'
@@ -11,8 +9,9 @@ import { installTooltips } from './ui/tooltips'
 
 // Canvas text is painted once per resize, so the faces must be ready before the first paint.
 await Promise.all([
-  document.fonts.load('500 15px "IBM Plex Mono"'),
-  document.fonts.load('600 16px "IBM Plex Sans Condensed"'),
+  document.fonts.load('500 14px "JetBrains Mono Variable"'),
+  document.fonts.load('600 14px "Inter Variable"'),
+  document.fonts.load('700 16px "Space Grotesk Variable"'),
 ]).catch(() => undefined)
 
 const root = document.querySelector<HTMLElement>('#app')!

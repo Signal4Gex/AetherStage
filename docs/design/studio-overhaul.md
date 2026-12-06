@@ -36,7 +36,7 @@ Measured on 2026-12-05 by injecting sizes into the running app:
 
 ## Type and size
 
-- Labels: IBM Plex Sans Condensed. Digits: IBM Plex Mono. Both self-hosted from `@fontsource`, no CDN.
+- Labels: Inter. Headings and brand: Space Grotesk. Digits: JetBrains Mono. All self-hosted from `@fontsource-variable`, no CDN (changed from IBM Plex on 2026-12-06 at the owner's request).
 **The owner's main complaint is that text is far too small to read. This is a hard requirement.**
 
 Update 2026-12-06: after seeing K1 the owner asked for text "a bit smaller". `--ui-scale` is now 0.875, so the floor is about 13px and the other sizes below scale with it.
