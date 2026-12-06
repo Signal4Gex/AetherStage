@@ -162,8 +162,10 @@ export class Trails {
 
   reset(slot: number) { this.filled[slot] = 0 }
 
+  setColor(slot: number, color: string) { this.colors[slot].set(color) }
+
   /** Records the source position (when sampling) and writes its trail segments. */
-  trace(slot: number, color: string, point: Vector3, sample: boolean, level: number) {
+  trace(slot: number, point: Vector3, sample: boolean, level: number) {
     const base = slot * TRAIL * 3
     const last = base + this.heads[slot] * 3
     // A seek or loop wrap teleports the source; start a fresh trail instead of drawing a streak across the room.
@@ -177,7 +179,7 @@ export class Trails {
       this.history[base + head * 3 + 2] = point.z
       this.filled[slot] = Math.min(TRAIL, this.filled[slot] + 1)
     }
-    const tint = this.colors[slot].set(color)
+    const tint = this.colors[slot]
     const filled = this.filled[slot]
     const head = this.heads[slot]
     const brightness = 0.55 + 0.45 * level

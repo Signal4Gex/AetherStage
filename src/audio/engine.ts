@@ -37,7 +37,7 @@ export function toClip(slot: number, stem: Stem): Clip {
   return { slot, pcm, sampleRate: audio.sampleRate }
 }
 
-/** Audio formats every Chromium and Firefox build decodes natively with decodeAudioData. */
+/** Extensions offered for upload; decodeAudioData decides (builds without AAC reject M4A/AAC with a toast). */
 export const AUDIO_FILE = /\.(wav|wave|mp3|m4a|aac|mp4|ogg|oga|opus|webm|flac)$/i
 export const AUDIO_ACCEPT = '.wav,.wave,.mp3,.m4a,.aac,.mp4,.ogg,.oga,.opus,.webm,.flac'
 

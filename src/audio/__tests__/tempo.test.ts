@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { barsForStems, createDemo, createEmitter, MAX_BARS, type Project } from '../../studio/project'
+import { arrangementBars, barsForStems, createDemo, createEmitter, MAX_BARS, type Project } from '../../studio/project'
 import { packScene } from '../parameters'
 import { emptyControl, SpatialMixer } from '../spatial-mixer'
 
@@ -55,4 +55,20 @@ it('fits the arrangement to the longest stem at the current tempo', () => {
   expect(barsForStems(project)).toBe(121)
   song.audio = { duration: 4 * 3600 } as AudioBuffer
   expect(barsForStems(project)).toBe(MAX_BARS)
+})
+
+it('returns to the chosen length after a tempo round trip and when the song is removed', () => {
+  const project = createDemo()
+  const song = createEmitter(project, 'Song', { kind: 'stem', stem: { audio: { duration: 200 } as AudioBuffer, peaks: [] } })
+  project.emitters.push(song)
+  project.bpm = 110
+  const at110 = arrangementBars(project, 8)
+  expect(at110).toBe(92)
+  project.bpm = 180
+  expect(arrangementBars(project, 8)).toBe(150)
+  project.bpm = 110
+  expect(arrangementBars(project, 8)).toBe(at110)
+  project.emitters = project.emitters.filter(emitter => emitter !== song)
+  expect(arrangementBars(project, 8)).toBe(8)
+  expect(arrangementBars(project, 24)).toBe(24)
 })

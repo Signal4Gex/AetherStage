@@ -300,6 +300,7 @@ export class AcousticScene {
     footprint.rotation.x = -Math.PI / 2
     body.add(core, wave, rings, beam, footprint)
     this.trails.reset(emitter.slot)
+    this.trails.setColor(emitter.slot, emitter.color)
     const points = new BufferAttribute(new Float32Array(3 * (pathSamples + 1)), 3).setUsage(DynamicDrawUsage)
     const distances = new BufferAttribute(new Float32Array(pathSamples + 1), 1).setUsage(DynamicDrawUsage)
     const path = new Line(new BufferGeometry().setAttribute('position', points).setAttribute('lineDistance', distances),
@@ -489,11 +490,11 @@ export class AcousticScene {
       visual.footprint.position.y = 0.012 - point.y
       visual.footprint.scale.setScalar(0.32 + 0.22 * level)
       visual.footprint.material.opacity = 0.35 + 0.5 * level
-      if (emitter.path !== 'static' && !this.reducedMotion.matches) this.trails.trace(emitter.slot, emitter.color, visual.body.position, sample, level)
+      if (emitter.path !== 'static' && !this.reducedMotion.matches) this.trails.trace(emitter.slot, visual.body.position, sample, level)
       else this.trails.reset(emitter.slot)
       visual.core.scale.setScalar(0.20 + 0.08 * level + (this.selected === emitter.slot ? 0.025 : 0))
       visual.rings.scale.setScalar(1 + 0.2 * level)
-      visual.phase = (visual.phase + dt * (0.64 + 0.42 * level)) % 1
+      if (!this.reducedMotion.matches) visual.phase = (visual.phase + dt * (0.64 + 0.42 * level)) % 1
       visual.wave.scale.setScalar(2.3 + level * 2.1)
       visual.wave.material.uniforms.uPulse.value = level
       visual.wave.material.uniforms.uPhase.value = visual.phase
@@ -521,8 +522,8 @@ export class AcousticScene {
       this.syncRays()
       this.previousRayTime = now
     }
-    this.rays.animate(this.project.playing ? beat * 60 / this.project.bpm : 0)
-    this.hits.animate(now * 0.001, this.renderer.getPixelRatio())
+    this.rays.animate(this.project.playing && !this.reducedMotion.matches ? beat * 60 / this.project.bpm : 0)
+    this.hits.animate(this.clock, this.renderer.getPixelRatio())
     if (this.quality === 'high') {
       this.renderPass.camera = this.camera
       this.composer.render(dt)

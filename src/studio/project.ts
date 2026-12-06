@@ -57,6 +57,11 @@ export function barsForStems(project: Project) {
   return Math.min(MAX_BARS, Math.max(8, Math.ceil(seconds * project.bpm / 60 / 4 - 1e-9)))
 }
 
+/** Arrangement length: the user's chosen bars, lengthened only as far as the longest stem needs. */
+export function arrangementBars(project: Project, userBars: number) {
+  return Math.max(userBars, barsForStems(project))
+}
+
 export const emitterColors = ['#00f5d4', '#9b82ff', '#ffad42', '#57a7ff', '#ff82ac', '#b8eb73']
 
 export function createEmitter(project: Project, name: string, source: EmitterSource): Emitter {

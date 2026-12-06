@@ -215,7 +215,6 @@ html, body, #app { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .tone-knobs .knob-compact .knob-label { grid-area: 2 / 1; white-space: nowrap; }
 .tone-knobs .knob-compact .knob-value, .tone-knobs .knob-compact .knob-entry { grid-area: 3 / 1; width: 72px; }
 .tone-readout { color: var(--readout); font-size: var(--label); text-align: center; }
-.mastering .tone-panel { flex: none; padding: 8px 9px; }
 .emitter-controls, .timeline { padding: 7px 11px 6px; min-height: 0; }
 .emitter-controls { overflow: auto; scrollbar-width: thin; scrollbar-color: #7c7960 #151817; }
 .selected-title { display: flex; align-items: center; gap: 10px; min-height: 38px; border-bottom: 1px solid #7c79604f; padding-bottom: 2px; }
@@ -237,6 +236,8 @@ html, body, #app { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 
 .timeline { display: flex; flex-direction: column; gap: 6px; }
 .timeline-heading { min-height: 38px; flex: none; border-bottom: 1px solid #7c79604f; padding-bottom: 3px; }
+/* The legend only explains the cycle marker colour; drop it before the loop-length control gets squeezed. */
+.timeline { container-type: inline-size; }
 .timeline-heading h2 { margin-right: auto; letter-spacing: .04em; white-space: nowrap; }
 .timeline-symbol { color: var(--cyan); }
 .timeline-config, .timeline-legend { display: flex; align-items: center; white-space: nowrap; gap: 7px; color: var(--muted); }
@@ -294,7 +295,11 @@ html, body, #app { width: 100%; height: 100%; margin: 0; overflow: hidden; }
   .viewport-panel .acoustics .band-heading, .viewport-panel .acoustics .band-track { display: none; }
 }
 @media (max-width: 1500px), (max-height: 800px) {
-  .bottom-deck { grid-template-columns: clamp(540px, 40vw, 650px) minmax(0, 1fr); }
+  .bottom-deck { grid-template-columns: clamp(520px, 39vw, 650px) minmax(0, 1fr) 236px; }
+  .tone-panel { gap: 5px; padding: 6px 8px; }
+  .tone-panel .switch-bank button { padding-inline: 3px; }
+  .tone-knobs { gap: 2px; }
+  .tone-knobs .knob-compact .knob-value, .tone-knobs .knob-compact .knob-entry { width: 62px; }
 }
 @media (max-width: 1500px) {
   .work-grid { grid-template-columns: 262px minmax(0, 1fr) 278px; }
@@ -320,3 +325,6 @@ html, body, #app { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 @media (prefers-reduced-motion: reduce) {
   .load-track i { transition: none; }
 }
+
+/* Last so it wins over the legend's own display rule. */
+@container (max-width: 560px) { .timeline-legend { display: none; } }

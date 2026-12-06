@@ -8,7 +8,7 @@ import { SwitchBank } from './controls/SwitchBank'
 import { AUDIO_ACCEPT, AudioEngine } from '../audio/engine'
 import { bounceWav } from '../audio/exporter'
 import { instruments, type Instrument } from '../audio/synthesizers'
-import { bandDecay, barsForStems, createDemo, createEmitter, emitterMotion, MAX_EMITTERS, positionEmitter, type Emitter, type Project } from '../studio/project'
+import { arrangementBars, bandDecay, createDemo, createEmitter, emitterMotion, MAX_EMITTERS, positionEmitter, type Emitter, type Project } from '../studio/project'
 import { AcousticScene, type CameraView } from '../viewport/AcousticScene'
 import { asDecibels, levelLabel, PeakBar, StereoScope } from './meters'
 import { Timeline } from './timeline'
@@ -223,7 +223,10 @@ export function mountStudio(root: HTMLElement) {
     renderRack()
     syncTransport()
   })
+  // The length the user chose; stems may lengthen the arrangement beyond it, never shorten it below.
+  let userBars = project.bars
   const timeline = new Timeline(element('timeline'), project, seek, select, bars => {
+    userBars = bars
     project.bars = bars
     timeline.refresh()
     syncAudio(true)
@@ -333,7 +336,7 @@ export function mountStudio(root: HTMLElement) {
   const syncTone = () => {
     toneButton.setAttribute('aria-pressed', String(tone.enabled))
     tonePresets.set(String(tone.difference) as BeatPreset)
-    element('tone-readout').textContent = `L ${tone.carrier.toFixed(0)} Hz · R ${(tone.carrier + tone.difference).toFixed(1)} Hz`
+    element('tone-readout').textContent = `L ${tone.carrier.toFixed(0)} Hz · R ${(tone.carrier + tone.difference).toFixed(1)} Hz · ${(20 * Math.log10(tone.level)).toFixed(0)} dB`
     syncAudio(true)
   }
   const tonePresets = new SwitchBank<BeatPreset>(element('tone-preset'), [
@@ -345,17 +348,17 @@ export function mountStudio(root: HTMLElement) {
   })
   const toneKnobs = {
     beat: new RotaryKnob(element('tone-beat'), {
-      label: 'BEAT HZ', min: 0.5, max: 40, step: 0.1, initial: tone.difference, compact: true, color: 'var(--violet)',
+      label: 'BEAT', min: 0.5, max: 40, step: 0.1, initial: tone.difference, compact: true, color: 'var(--violet)',
       display: value => value.toFixed(1),
       onChange: value => { tone.difference = value; syncTone() },
     }),
     carrier: new RotaryKnob(element('tone-carrier'), {
-      label: 'CARRIER HZ', min: 60, max: 1000, step: 1, initial: tone.carrier, compact: true, color: 'var(--violet)',
+      label: 'CARRIER', min: 60, max: 1000, step: 1, initial: tone.carrier, compact: true, color: 'var(--violet)',
       display: value => value.toFixed(0),
       onChange: value => { tone.carrier = value; syncTone() },
     }),
     level: new RotaryKnob(element('tone-level'), {
-      label: 'LEVEL DB', min: -60, max: -12, step: 0.5, initial: -32, compact: true, color: 'var(--violet)',
+      label: 'LEVEL', min: -60, max: -12, step: 0.5, initial: -32, compact: true, color: 'var(--violet)',
       display: value => value.toFixed(1),
       onChange: value => { tone.level = 10 ** (value / 20); syncTone() },
     }),
@@ -366,19 +369,13 @@ export function mountStudio(root: HTMLElement) {
     syncTone()
   }, { signal })
 
-  // At the smallest layouts the acoustic card and the beat generator move into the right rail (see studio.css).
+  // At the smallest layouts the acoustic card moves from under the window into the right rail (see studio.css).
   const acousticCard = root.querySelector<HTMLElement>('.acoustics')!
   const cardHome = acousticCard.parentElement!
   const smallLayout = matchMedia('(max-width: 1500px), (max-height: 800px)')
-  const tonePanel = element('tone')
-  const toneHome = tonePanel.parentElement!
   const placeCard = () => {
-    const rail = root.querySelector('.mastering')!
-    if (smallLayout.matches) rail.append(acousticCard, tonePanel)
-    else {
-      cardHome.append(acousticCard)
-      toneHome.append(tonePanel)
-    }
+    if (smallLayout.matches) root.querySelector('.mastering')!.append(acousticCard)
+    else cardHome.append(acousticCard)
   }
   smallLayout.addEventListener('change', placeCard, { signal })
   placeCard()
@@ -586,10 +583,10 @@ export function mountStudio(root: HTMLElement) {
     else if (loaded) showToast((loaded === 1 ? 'Audio stem added to the room.' : `${loaded} audio stems added to the room.`) + fitted)
   }
 
-  /** Grows the arrangement so every stem plays to its end; returns whether the length changed. */
+  /** Sizes the arrangement to the user's length or the longest stem, whichever is longer; returns whether it changed. */
   function fitStems() {
-    const bars = barsForStems(project)
-    if (bars <= project.bars) return false
+    const bars = arrangementBars(project, userBars)
+    if (bars === project.bars) return false
     project.bars = bars
     return true
   }
@@ -616,14 +613,15 @@ export function mountStudio(root: HTMLElement) {
     engine.remove(emitter.slot)
     project.emitters = project.emitters.filter(track => track !== emitter)
     if (selectedSlot === emitter.slot) selectedSlot = project.emitters[0]?.slot ?? -1
+    if (fitStems()) timeline.refresh()
     renderRack()
     syncAudio(true)
   }
 
   async function exportMix() {
     if (exporting) return
-    if (!project.emitters.some(emitter => emitter.source.kind !== 'mic')) {
-      showToast('Add a synth or audio stem to export.')
+    if (!project.emitters.some(emitter => emitter.source.kind !== 'mic') && !project.tone?.enabled) {
+      showToast('Add a synth or audio stem, or turn on binaural beats, to export.')
       return
     }
     exporting = true
