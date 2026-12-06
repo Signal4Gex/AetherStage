@@ -12,19 +12,28 @@ import { bandDecay, createDemo, createEmitter, emitterMotion, MAX_EMITTERS, posi
 import { AcousticScene, type CameraView } from '../viewport/AcousticScene'
 import { asDecibels, levelLabel, PeakBar, StereoScope } from './meters'
 import { Timeline } from './timeline'
+import { dialDefinitions } from './controls/dial-definitions'
 import { FrameStats, frameLabel } from './frame-stats'
+import { SpectrumAnalyser } from './spectrum'
+import { ballistics, vuMeter, vuPosition } from './vu'
 
 const viewModes = [['persp', 'PERSP'], ['top', 'TOP'], ['side', 'SIDE'], ['front', 'FRONT'], ['ears', 'EAR POV']] as const
+
+const screw = '<i class="screw" aria-hidden="true"></i>'
 
 export function mountStudio(root: HTMLElement) {
   const project = createDemo()
   root.innerHTML = `
-    <header class="transport" aria-label="Master transport and room">
-      <div class="chassis-badge"><span class="brand-mark" aria-hidden="true"></span><div><h1>AETHERSTAGE</h1><small>6-DOF ACOUSTIC ENGINE</small></div></div>
+    ${dialDefinitions}
+    <header class="transport metal" aria-label="Master transport and room">
+      <div class="chassis-badge">
+        <svg class="brand-mark" viewBox="0 0 28 25" aria-hidden="true"><path d="M2 22 14 3l12 19M7 22l7-11 7 11M9 18h10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"/></svg>
+        <h1>AETHERSTAGE</h1>
+      </div>
       <div class="transport-controls">
         <button class="play hw" data-el="play" aria-keyshortcuts="Space" title="Play or pause (Space)"><span class="play-icon" aria-hidden="true"></span><span data-el="play-text">PLAY</span></button>
         <button class="stop hw" data-el="stop" aria-label="Stop and reset" title="Stop and reset"><i aria-hidden="true"></i> STOP</button>
-        <button class="loop-switch hw" data-el="loop" aria-label="Loop playback" aria-pressed="true">LOOP</button>
+        <button class="loop-switch hw lit" data-el="loop" aria-label="Loop playback" aria-pressed="true">LOOP</button>
       </div>
       <div class="transport-digits">
         <div data-el="tempo"></div>
@@ -41,105 +50,118 @@ export function mountStudio(root: HTMLElement) {
         <button class="export-button hw" data-el="export" title="Bounce 24-bit binaural WAV"><span data-el="export-text">BOUNCE</span><small>24-BIT WAV</small></button>
       </div>
     </header>
-    <div class="workspace">
-      <div class="work-grid">
-        <section class="panel rack" aria-label="Emitter rack">
-          <div class="panel-heading rail-heading"><h2>EMITTER CONSOLE <small data-el="count"></small></h2>
-            <details class="add-menu" data-el="add">
-              <summary aria-label="Add emitter" title="Add emitter">+</summary>
-              <div class="add-popover">
-                <span>Procedural synth</span>
-                ${Object.entries(instruments).map(([id, name]) => `<button type="button" data-instrument="${id}">${name}</button>`).join('')}
-                <hr>
-                <button type="button" data-el="load">Load audio file</button>
-                <button type="button" data-el="mic">Live microphone</button>
-              </div>
-            </details>
-          </div>
-          <div class="rack-list" data-el="rack"></div>
-          <section class="emitter-controls" data-el="settings">
-            <div class="selected-title"><i data-el="selected-dot"></i><h3 data-el="selected-name"></h3><button class="remove-button" data-el="remove" title="Remove selected emitter" aria-label="Remove selected emitter">×</button></div>
-            <div class="inspector-controls">
-              <div data-el="gain"></div><div data-el="speed"></div><div data-el="radius"></div><div data-el="doppler"></div><div data-el="reflect"></div>
+    <div class="work-grid">
+      <section class="panel rack metal" aria-label="Emitter rack">
+        <div class="panel-heading rail-heading"><h2>EMITTER CONSOLE <output data-el="count"></output></h2>
+          <details class="add-menu" data-el="add">
+            <summary aria-label="Add emitter" title="Add emitter">+</summary>
+            <div class="add-popover">
+              <span>Procedural synth</span>
+              ${Object.entries(instruments).map(([id, name]) => `<button type="button" data-instrument="${id}">${name}</button>`).join('')}
+              <hr>
+              <button type="button" data-el="load">Load audio file</button>
+              <button type="button" data-el="mic">Live microphone</button>
             </div>
-            <div data-el="path"></div>
-            <div class="coords" aria-label="Emitter coordinates in metres">
-              <div><span>X</span><div data-el="x"></div></div>
-              <div><span>Y</span><div data-el="y"></div></div>
-              <div><span>Z</span><div data-el="z"></div></div>
-            </div>
-            <div class="snap-bank"><button data-el="snap-center">CENTER</button><button data-el="snap-overhead">OVERHEAD</button></div>
-          </section>
-          <p class="empty-rack" data-el="empty" hidden>Add a synth, audio stem, or microphone to the room.</p>
-          <button class="import-zone" data-el="import"><strong>IMPORT STEMS</strong><small>WAV / MP3 / OGG / FLAC</small></button>
-        </section>
-        <div class="center-deck">
-          <section class="panel viewport-panel" aria-label="Acoustic viewport">
-            <div class="viewport" data-el="viewport">
-              <div class="camera-strip">
-                <div data-el="cameras"></div>
-                <button data-el="focus" title="Frame selected emitter (F)">FOCUS</button>
-                <div class="view-tools">
-                  <button data-el="rays" aria-pressed="true">RAYS</button>
-                  <button data-el="order" aria-pressed="false" title="Toggle second-order reflection visualization">1 BOUNCE</button>
-                  <button data-el="frame" aria-label="Frame room" title="Frame room">FIT</button>
-                </div>
-              </div>
-              <div class="viewport-info"><span data-el="view-mode">ACOUSTIC CHAMBER</span><small data-el="room-size"></small></div>
-              <div class="scene-axis" aria-label="Room axes"><span>X</span><span>Y</span><span>Z</span><i></i></div>
-              <div class="viewport-unavailable" data-el="webgl" hidden>WebGL 2 is unavailable. You can still play, mix, and export the scene.</div>
-              <div class="viewport-bottom"><span><i></i> Reflection paths</span><span data-el="view-help">Drag to orbit · Shift + drag objects to elevate</span></div>
-              <div class="drop-overlay" data-el="drop" hidden><b>Drop to place emitter</b><span>The sound source will appear at this point.</span></div>
-            </div>
-          </section>
-
+          </details>
         </div>
-        <aside class="panel mastering" aria-label="Mastering and acoustic telemetry">
-          <div class="panel-heading rail-heading"><h2>MASTER BUS</h2><span class="stereo-tag">L / R</span></div>
-          <section class="meter-section stereo-section">
-            <div class="instrument-title"><h3>STEREO FIELD</h3><span>M/S</span></div>
-            <canvas data-el="scope" aria-label="Stereo goniometer"></canvas>
-            <div class="meter-label"><span>PHASE CORRELATION</span><output data-el="correlation">0.00</output></div>
-            <div class="phase-bar"><i data-el="phase"></i></div><div class="scale"><span>−1.0</span><span>0</span><span>+1.0</span></div>
-          </section>
-          <section class="meter-section levels">
-            <div class="instrument-title"><h3>MASTER LEVEL</h3><span>dBTP / LUFS</span></div>
-            <div class="level-instrument">
-              <div class="stereo-peak" aria-label="Ballistic stereo true peak meters">
-                <div class="peak-scale" aria-hidden="true"><span>0</span><span>−6</span><span>−12</span><span>−24</span><span>−36</span><span>−48</span><span>−60</span></div>
-                <div class="peak-column"><div data-el="peak-left" class="peak-bar"></div><small>L</small></div>
-                <div class="peak-column"><div data-el="peak-right" class="peak-bar"></div><small>R</small></div>
-              </div>
-              <div class="master-digits">
-                <div><span>MOMENTARY</span><output data-el="momentary">−∞</output></div>
-                <div><span>SHORT-TERM</span><output data-el="short">−∞</output></div>
-                <div><span>TRUE PEAK</span><output data-el="true-peak">−∞</output></div>
+        <div class="rack-list" data-el="rack"></div>
+        <p class="empty-rack" data-el="empty" hidden>Add a synth, audio stem, or microphone to the room.</p>
+        <button class="import-zone" data-el="import"><strong>IMPORT STEMS</strong><small>WAV / MP3 / OGG / FLAC</small></button>
+        ${screw}
+      </section>
+      <section class="panel viewport-panel" aria-label="Acoustic viewport">
+        ${screw.repeat(4)}
+        <div class="viewport" data-el="viewport">
+          <div class="viewport-hud">
+            <div class="camera-strip">
+              <div data-el="cameras"></div>
+              <button data-el="focus" title="Frame selected emitter (F)">FOCUS</button>
+              <div class="view-tools">
+                <button class="lit" data-el="rays" aria-pressed="true">RAYS</button>
+                <button data-el="order" aria-pressed="false" title="Toggle second-order reflection visualization">1 BOUNCE</button>
+                <button data-el="frame" aria-label="Frame room" title="Frame room">FIT</button>
               </div>
             </div>
-          </section>
-          <section class="meter-section acoustics">
-            <div class="instrument-title"><h3>ACOUSTIC ENGINE</h3></div>
-            <div class="meter-label"><span>REFLECTION RAYS</span><output class="amber" data-el="reflections">24</output></div>
-            <div class="meter-label"><span>WORKLET LOAD</span><output data-el="load-value">0.0%</output></div>
-            <div class="load-track"><i data-el="load-meter"></i></div>
-            <div class="meter-label" title="Frames per second and average main-thread draw time. Budget: 60 fps and under 12 ms."><span>FRAME TIME</span><output data-el="frame-time">—</output></div>
-          </section>
-          <section class="meter-section absorption">
-            <div class="instrument-title"><h3>WALL ABSORPTION</h3><span>RT60</span></div>
+            <div class="viewport-info"><h2 data-el="view-mode">ACOUSTIC CHAMBER</h2><output data-el="room-size"></output></div>
+          </div>
+          <div class="scene-axis" aria-label="Room axes"><svg viewBox="0 0 58 55" aria-hidden="true">
+            <path d="M25 36H43 M25 36V16 M25 36L13 44" fill="none" stroke="#92c8c7" stroke-width="1.5"/>
+            <circle cx="25" cy="36" r="2" fill="#b8e5e5"/><text x="47" y="41">X</text><text x="21" y="13">Y</text><text x="4" y="55">Z</text>
+          </svg></div>
+          <div class="viewport-unavailable" data-el="webgl" role="status" hidden>WebGL 2 is unavailable. You can still play, mix, and export the scene.</div>
+          <div class="viewport-hint"><span data-el="view-help">Drag to orbit · Shift + drag objects to elevate</span></div>
+          <div class="drop-overlay" data-el="drop" hidden><b>Drop to place emitter</b><span>The sound source will appear at this point.</span></div>
+          <div class="spectrum-frame"><canvas data-el="spectrum" aria-label="Frequency spectrum analyser"></canvas></div>
+        </div>
+        <section class="acoustics" aria-label="Acoustic engine">
+          <h3>ACOUSTIC ENGINE</h3>
+          <div class="meter-label"><span>REFLECTION RAYS</span><output class="amber" data-el="reflections">24</output></div>
+          <div class="meter-label"><span>WORKLET LOAD</span><output data-el="load-value">0.0%</output></div>
+          <div class="load-track" aria-hidden="true"><i data-el="load-meter"></i></div>
+          <div class="meter-label" title="Frames per second and average main-thread draw time. Budget: 60 fps and under 12 ms."><span>FRAME TIME</span><output data-el="frame-time">—</output></div>
+          <div class="bands">
+            <span class="band-heading">BAND</span><span class="band-heading">ABSORB</span><span class="band-heading">RT60</span>
             ${[['low', '125 Hz'], ['mid', '1 kHz'], ['high', '8 kHz']].map(([id, band]) => `
-              <div class="band-row"><span>${band}</span><div class="band-track"><i data-el="${id}-bar"></i></div>
-                <output data-el="${id}-abs"></output><output data-el="${id}"></output></div>`).join('')}
-          </section>
-        </aside>
-      </div>
-      <section class="panel timeline" aria-label="Arrangement" data-el="timeline"></section>
-      <footer class="status-line">
-        <span data-el="status" role="status"><i></i> Ready to play</span>
-        <span data-el="mode">Binaural stereo</span>
-      </footer>
+              <span>${band}</span><output data-el="${id}-abs"></output><output data-el="${id}"></output>
+              <div class="band-track" aria-hidden="true"><i data-el="${id}-bar"></i></div>`).join('')}
+          </div>
+        </section>
+      </section>
+      <aside class="panel mastering metal" aria-label="Mastering and acoustic telemetry">
+        <div class="panel-heading rail-heading"><h2>MASTER BUS</h2><span class="stereo-tag">L / R</span></div>
+        <div class="vu-pair">
+          <div class="vu-housing"><canvas class="vu-left" data-el="vu-left" aria-label="Left VU needle meter"></canvas></div>
+          <div class="vu-housing"><canvas class="vu-right" data-el="vu-right" aria-label="Right VU needle meter"></canvas></div>
+        </div>
+        <section class="level-instrument" aria-label="Master level">
+          <div class="stereo-peak" aria-label="Ballistic stereo true peak meters">
+            <div class="peak-scale" aria-hidden="true"><span>0</span><span>−6</span><span>−12</span><span>−24</span><span>−36</span><span>−60</span></div>
+            <div class="peak-column"><div data-el="peak-left" class="peak-bar"></div><small>L</small></div>
+            <div class="peak-column"><div data-el="peak-right" class="peak-bar"></div><small>R</small></div>
+          </div>
+          <div class="master-digits">
+            <div><span>MOMENTARY</span><output data-el="momentary">−∞</output><span class="unit">LUFS</span></div>
+            <div><span>SHORT-TERM</span><output data-el="short">−∞</output><span class="unit">LUFS</span></div>
+            <div><span>TRUE PEAK</span><output data-el="true-peak">−∞</output><span class="unit">dBTP</span></div>
+          </div>
+        </section>
+        <section class="scope-instrument">
+          <div class="instrument-title"><h3>GONIOMETER</h3><span>M / S</span></div>
+          <div class="scope-well"><canvas class="scope" data-el="scope" aria-label="Stereo goniometer"></canvas></div>
+          <div class="meter-label"><span>PHASE CORRELATION</span><output data-el="correlation">0.00</output></div>
+          <div class="phase-bar"><i data-el="phase"></i></div>
+          <div class="phase-scale"><span>−1.0</span><span>0</span><span>+1.0</span></div>
+        </section>
+      </aside>
     </div>
+    <div class="bottom-deck">
+      <section class="panel emitter-controls metal" aria-label="Selected emitter" data-el="settings">
+        <div class="selected-title">
+          <i data-el="selected-dot" aria-hidden="true"></i><span>SELECTED EMITTER</span><h2 data-el="selected-name"></h2>
+          <button class="remove-button" data-el="remove" title="Remove selected emitter" aria-label="Remove selected emitter">×</button>
+        </div>
+        <div class="inspector-controls">
+          <div data-el="gain"></div><div data-el="speed"></div><div data-el="radius"></div><div data-el="doppler"></div><div data-el="reflect"></div>
+        </div>
+        <div class="deck-tools">
+          <div data-el="path"></div>
+          <div class="coords" aria-label="Emitter coordinates in metres">
+            <div><span>X</span><div data-el="x"></div></div>
+            <div><span>Y</span><div data-el="y"></div></div>
+            <div><span>Z</span><div data-el="z"></div></div>
+          </div>
+          <div class="snap-bank"><button data-el="snap-center">CENTER</button><button data-el="snap-overhead">OVERHEAD</button></div>
+        </div>
+      </section>
+      <p class="panel emitter-controls metal empty-deck" data-el="empty-deck" hidden>Select or add an emitter to edit it.</p>
+      <section class="panel timeline metal" aria-label="Arrangement" data-el="timeline"></section>
+    </div>
+    <footer class="status-line">
+      <span data-el="status" role="status"><i></i> Ready to play</span>
+      <span data-el="mode">Binaural stereo</span>
+    </footer>
     <input data-el="file" type="file" accept=".wav,.mp3,.ogg,.flac" multiple hidden>
-    <div class="key-sheet" data-el="help" aria-label="Keyboard shortcuts" hidden>
+    <section class="key-sheet" data-el="help" aria-label="Keyboard shortcuts" hidden>
       <header><b>KEYBOARD SHORTCUTS</b><button data-el="help-close" aria-label="Close keyboard shortcuts">×</button></header>
       <dl>
         <dt>Play / Pause</dt><dd><kbd>Space</kbd></dd>
@@ -152,7 +174,7 @@ export function mountStudio(root: HTMLElement) {
         <dt>Elevate / roll listener</dt><dd><kbd>Q</kbd> / <kbd>E</kbd> · <kbd>Z</kbd> / <kbd>C</kbd></dd>
         <dt>Toggle this sheet</dt><dd><kbd>H</kbd> / <kbd>?</kbd></dd>
       </dl>
-    </div>
+    </section>
     <div class="toast" data-el="toast" role="status" hidden></div>`
 
   function element<T extends HTMLElement = HTMLElement>(name: string): T {
@@ -171,6 +193,10 @@ export function mountStudio(root: HTMLElement) {
   const scopePhase = element('phase')
   const meterL = new PeakBar(element('peak-left'))
   const meterR = new PeakBar(element('peak-right'))
+  const vuLeft = vuMeter(element<HTMLCanvasElement>('vu-left'), 'L')
+  const vuRight = vuMeter(element<HTMLCanvasElement>('vu-right'), 'R')
+  const needles = { left: 0, right: 0, drawnLeft: -1, drawnRight: -1 }
+  const spectrum = new SpectrumAnalyser(element<HTMLCanvasElement>('spectrum'))
   const abort = new AbortController()
   const signal = abort.signal
   let toastTimer = 0
@@ -196,11 +222,11 @@ export function mountStudio(root: HTMLElement) {
   })
   const activeTrack = () => project.emitters.find(emitter => emitter.slot === selectedSlot)
   const trackKnobs = ([
-    ['gain', 'GAIN', -48, 12, 0.1, 0, 'var(--cyan)', ' dB'],
-    ['speed', 'SPEED', 0.1, 4, 0.01, 1, 'var(--violet)', '×'],
-    ['radius', 'RADIUS', 0.5, 8, 0.01, 2, 'var(--violet)', ' m'],
-    ['doppler', 'DOPPLER', 0, 150, 1, 100, 'var(--cyan)', '%'],
-    ['reflect', 'REFLECT', 0, 100, 1, 100, 'var(--amber)', '%'],
+    ['gain', 'GAIN', -48, 12, 0.1, 0, 'var(--source-color)', ' dB'],
+    ['speed', 'SPEED', 0.1, 4, 0.01, 1, 'var(--source-color)', '×'],
+    ['radius', 'RADIUS', 0.5, 8, 0.01, 2, 'var(--source-color)', ' m'],
+    ['doppler', 'DOPPLER', 0, 150, 1, 100, 'var(--source-color)', '%'],
+    ['reflect', 'REFLECT', 0, 100, 1, 100, 'var(--source-color)', '%'],
   ] as const).map(([key, label, min, max, step, initial, color, unit]) => [key, new RotaryKnob(element(key), {
     label, min, max, step, initial, color,
     display: value => `${value.toFixed(key === 'speed' || key === 'radius' ? 2 : key === 'gain' ? 1 : 0)}${unit}`,
@@ -400,7 +426,7 @@ export function mountStudio(root: HTMLElement) {
           <button data-mix="mute" type="button" aria-label="Mute" title="Mute">M</button>
           <button data-mix="solo" type="button" aria-label="Solo" title="Solo">S</button>
         </div>
-        <span class="track-grip" draggable="true" aria-hidden="true" title="Drag to reorder">⠿</span>`
+        <span class="track-grip" draggable="true" aria-hidden="true" title="Drag to reorder"></span>`
       channelMeters.set(emitter.slot, {
         fill: row.querySelector('.channel-meter i')!, peak: row.querySelector('.channel-meter b')!, level: 0, hold: 0,
       })
@@ -423,9 +449,12 @@ export function mountStudio(root: HTMLElement) {
     const emitter = activeTrack()
     gear.hidden = !emitter
     element('empty').hidden = project.emitters.length > 0
+    element('empty-deck').hidden = !!emitter
     if (!emitter) return
     element('selected-name').textContent = emitter.name
     element('selected-dot').style.background = emitter.color
+    // The selected source's colour runs through the knob rings, the window edge and the deck.
+    root.style.setProperty('--source-color', emitter.color)
     pathBank.set(emitter.path)
     for (const [key, knob] of trackKnobs) {
       const value = emitter[key]
@@ -789,6 +818,12 @@ export function mountStudio(root: HTMLElement) {
     const dt = previousFrame ? clamp((now - previousFrame) * 0.001, 0, 0.1) : 1 / 60
     previousFrame = now
     const correlation = scope.draw(engine, project.playing, dt)
+    // VU needles integrate the goniometer's per-block RMS; when stopped the RMS is 0 and they fall to rest.
+    needles.left = ballistics(needles.left, vuPosition(scope.rmsLeft), dt)
+    needles.right = ballistics(needles.right, vuPosition(scope.rmsRight), dt)
+    if (Math.abs(needles.left - needles.drawnLeft) > 1e-4) vuLeft(needles.drawnLeft = needles.left, 1)
+    if (Math.abs(needles.right - needles.drawnRight) > 1e-4) vuRight(needles.drawnRight = needles.right, 1)
+    spectrum.draw(engine, project.playing, dt)
     const hold = Math.max(meterL.draw(asDecibels(data.truePeakL), now, dt), meterR.draw(asDecibels(data.truePeakR), now, dt))
     scopePhase.style.left = `${50 + correlation * 50}%`
     scopePhase.classList.toggle('out-of-phase', correlation < -0.2)

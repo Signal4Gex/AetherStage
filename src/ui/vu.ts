@@ -44,7 +44,25 @@ export function ballistics(current: number, target: number, dt: number) {
 
 export function vuMeter(canvas: HTMLCanvasElement, channel: string) {
   let current = needleRest
-  const plate = surface(canvas, (ctx, w, h, font) => {
+  let plate: ReturnType<typeof surface> | undefined
+  const needle = () => {
+    if (!plate) return
+    const ctx = plate.reset()
+    const x = plate.width / 2
+    const y = plate.height + 8
+    const r = Math.min(plate.width * .55, plate.height * .75) + 2
+    ctx.strokeStyle = '#241b16'
+    ctx.lineWidth = 1.75
+    ctx.beginPath()
+    ctx.moveTo(x, y)
+    ctx.lineTo(x + Math.sin(current) * r, y - Math.cos(current) * r)
+    ctx.stroke()
+    ctx.fillStyle = '#43342b'
+    ctx.beginPath()
+    ctx.arc(x, y, 13, 0, tau)
+    ctx.fill()
+  }
+  plate = surface(canvas, (ctx, w, h, font) => {
     const x = w / 2
     const y = h + 8
     const radius = Math.min(w * .55, h * .75)
@@ -90,25 +108,12 @@ export function vuMeter(canvas: HTMLCanvasElement, channel: string) {
         ctx.fillText(tag, labelX, y - c * (radius + 15) - (i === 0 ? 6 : 0))
       }
     }
-  })
+  }, needle)
   /** `level` is a 0–1 needle position; `smoothing` is the fraction of the remaining distance covered this call. */
   const draw = (level: number, smoothing = .36) => {
     const angle = needleRest + clamp(level, 0, 1) * needleSpan
     current += (angle - current) * smoothing
-    const ctx = plate.reset()
-    const x = plate.width / 2
-    const y = plate.height + 8
-    const r = Math.min(plate.width * .55, plate.height * .75) + 2
-    ctx.strokeStyle = '#241b16'
-    ctx.lineWidth = 1.75
-    ctx.beginPath()
-    ctx.moveTo(x, y)
-    ctx.lineTo(x + Math.sin(current) * r, y - Math.cos(current) * r)
-    ctx.stroke()
-    ctx.fillStyle = '#43342b'
-    ctx.beginPath()
-    ctx.arc(x, y, 13, 0, tau)
-    ctx.fill()
+    needle()
   }
   return draw
 }
