@@ -26,9 +26,15 @@ function horizontalAndVerticalScale(matrix: DOMMatrixReadOnly) {
   return Math.min(Math.hypot(matrix.a, matrix.b), Math.hypot(matrix.c, matrix.d))
 }
 
-/** Writes `{ minimumPx, count, offenders }` as JSON into `output` for every visible text node under `root`. */
+/** Writes `{ floorPx, minimumPx, count, offenders }` as JSON into `output` for every visible text node under `root`. */
 export function installSizeAudit(root: HTMLElement, output: HTMLOutputElement) {
   const audit = () => {
+    // The floor is whatever `--floor` resolves to, read through a probe like canvas text.
+    const probe = document.createElement('span')
+    probe.className = 'type-floor'
+    root.append(probe)
+    const floor = parseFloat(getComputedStyle(probe).fontSize) - .01
+    probe.remove()
     let minimum = Infinity
     let count = 0
     const offenders: string[] = []
@@ -61,9 +67,9 @@ export function installSizeAudit(root: HTMLElement, output: HTMLOutputElement) {
       const size = parseFloat(style.fontSize) * scale
       count++
       minimum = Math.min(minimum, size)
-      if (size < 14.99) offenders.push(`${size.toFixed(2)}px ${element.tagName}: ${text.slice(0, 64)}`)
+      if (size < floor) offenders.push(`${size.toFixed(2)}px ${element.tagName}: ${text.slice(0, 64)}`)
     }
-    output.textContent = JSON.stringify({ minimumPx: Number.isFinite(minimum) ? Number(minimum.toFixed(2)) : null, count, offenders })
+    output.textContent = JSON.stringify({ floorPx: Number((floor + .01).toFixed(2)), minimumPx: Number.isFinite(minimum) ? Number(minimum.toFixed(2)) : null, count, offenders })
   }
 
   let timer = 0

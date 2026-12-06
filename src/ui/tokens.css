@@ -1,11 +1,13 @@
 :root {
-  --ui-scale: 1;
-  --floor: max(15px, calc(15px * var(--ui-scale)));
-  --label: max(16px, calc(16px * var(--ui-scale)));
-  --heading: max(18px, calc(18px * var(--ui-scale)));
-  --value: max(20px, calc(20px * var(--ui-scale)));
-  --timecode: max(32px, calc(32px * var(--ui-scale)));
-  --brand: max(28px, calc(28px * var(--ui-scale)));
+  /* One multiplier for every text size. 0.875 per the owner's 2026-12-06 request ("a bit smaller"),
+     which lowers the earlier 15px floor to about 13px. */
+  --ui-scale: .875;
+  --floor: calc(15px * var(--ui-scale));
+  --label: calc(16px * var(--ui-scale));
+  --heading: calc(18px * var(--ui-scale));
+  --value: calc(20px * var(--ui-scale));
+  --timecode: calc(32px * var(--ui-scale));
+  --brand: calc(28px * var(--ui-scale));
   --sans: "IBM Plex Sans Condensed", sans-serif;
   --mono: "IBM Plex Mono", monospace;
 
