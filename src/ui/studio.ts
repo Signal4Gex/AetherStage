@@ -5,7 +5,7 @@ import { NumericPill } from './controls/NumericPill'
 import { VOICE_METER_OFFSET, VOICE_PEAK_OFFSET } from '../audio/parameters'
 import { RotaryKnob } from './controls/RotaryKnob'
 import { SwitchBank } from './controls/SwitchBank'
-import { AudioEngine } from '../audio/engine'
+import { AUDIO_ACCEPT, AudioEngine } from '../audio/engine'
 import { bounceWav } from '../audio/exporter'
 import { instruments, type Instrument } from '../audio/synthesizers'
 import { bandDecay, barsForStems, createDemo, createEmitter, emitterMotion, MAX_EMITTERS, positionEmitter, type Emitter, type Project } from '../studio/project'
@@ -66,7 +66,7 @@ export function mountStudio(root: HTMLElement) {
         </div>
         <div class="rack-list" data-el="rack"></div>
         <p class="empty-rack" data-el="empty" hidden>Add a synth, audio stem, or microphone to the room.</p>
-        <button class="import-zone" data-el="import"><strong>IMPORT STEMS</strong><small>WAV / MP3 / OGG / FLAC</small></button>
+        <button class="import-zone" data-el="import"><strong>IMPORT STEMS</strong><small>MP3 · WAV · M4A · FLAC · OGG · OPUS</small></button>
         ${screw}
       </section>
       <section class="panel viewport-panel" aria-label="Acoustic viewport">
@@ -168,7 +168,7 @@ export function mountStudio(root: HTMLElement) {
       <span data-el="status" role="status"><i></i> Ready to play</span>
       <span data-el="mode">Binaural stereo</span>
     </footer>
-    <input data-el="file" type="file" accept=".wav,.mp3,.ogg,.flac" multiple hidden>
+    <input data-el="file" type="file" accept="${AUDIO_ACCEPT}" multiple hidden>
     <section class="key-sheet" data-el="help" aria-label="Keyboard shortcuts" hidden>
       <header><b>KEYBOARD SHORTCUTS</b><button data-el="help-close" aria-label="Close keyboard shortcuts">×</button></header>
       <dl>

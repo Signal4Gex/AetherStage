@@ -37,6 +37,10 @@ export function toClip(slot: number, stem: Stem): Clip {
   return { slot, pcm, sampleRate: audio.sampleRate }
 }
 
+/** Audio formats every Chromium and Firefox build decodes natively with decodeAudioData. */
+export const AUDIO_FILE = /\.(wav|wave|mp3|m4a|aac|mp4|ogg|oga|opus|webm|flac)$/i
+export const AUDIO_ACCEPT = '.wav,.wave,.mp3,.m4a,.aac,.mp4,.ogg,.oga,.opus,.webm,.flac'
+
 export class AudioEngine {
   private context?: AudioContext
   private processor?: AudioWorkletNode
@@ -149,7 +153,7 @@ export class AudioEngine {
   }
 
   async decode(file: File): Promise<Stem> {
-    if (!/\.(wav|mp3|ogg|flac)$/i.test(file.name)) throw new Error('Choose a WAV, MP3, OGG, or FLAC stem.')
+    if (!AUDIO_FILE.test(file.name)) throw new Error('Choose a WAV, MP3, M4A, AAC, OGG, OPUS, WEBM or FLAC file.')
     this.decodeContext ??= new OfflineAudioContext(1, 1, 48_000)
     let audio: AudioBuffer
     try {
