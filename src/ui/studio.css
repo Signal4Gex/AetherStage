@@ -204,7 +204,18 @@ html, body, #app { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .phase-scale { display: flex; justify-content: space-between; color: var(--muted); font: 500 var(--floor)/1 var(--mono); }
 
 /* Bottom dock */
-.bottom-deck { display: grid; grid-template-columns: clamp(560px, 36vw, 690px) minmax(0, 1fr); gap: 5px; min-height: 0; }
+.bottom-deck { display: grid; grid-template-columns: clamp(560px, 36vw, 690px) minmax(0, 1fr) 312px; gap: 5px; min-height: 0; }
+.tone-panel { display: flex; flex-direction: column; gap: 8px; padding: 7px 11px 8px; min-height: 0; }
+.tone-heading { min-height: 38px; border-bottom: 1px solid #7c79604f; padding-bottom: 2px; }
+.tone-heading h2 { white-space: nowrap; letter-spacing: .04em; }
+.tone-heading button { min-width: 56px; }
+.tone-knobs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+.tone-knobs .knob.knob-compact { grid-template: 40px auto auto / minmax(0, 1fr); justify-items: center; row-gap: 2px; }
+.tone-knobs .knob-compact .dial { grid-area: 1 / 1; }
+.tone-knobs .knob-compact .knob-label { grid-area: 2 / 1; white-space: nowrap; }
+.tone-knobs .knob-compact .knob-value, .tone-knobs .knob-compact .knob-entry { grid-area: 3 / 1; width: 72px; }
+.tone-readout { color: var(--readout); font-size: var(--label); text-align: center; }
+.mastering .tone-panel { flex: none; padding: 8px 9px; }
 .emitter-controls, .timeline { padding: 7px 11px 6px; min-height: 0; }
 .emitter-controls { overflow: auto; scrollbar-width: thin; scrollbar-color: #7c7960 #151817; }
 .selected-title { display: flex; align-items: center; gap: 10px; min-height: 38px; border-bottom: 1px solid #7c79604f; padding-bottom: 2px; }
@@ -267,7 +278,7 @@ html, body, #app { width: 100%; height: 100%; margin: 0; overflow: hidden; }
   .export-button { height: 44px; }
   .chassis-badge h1 { font-size: var(--heading); }
   .transport-end { margin-left: auto; }
-  .bottom-deck { grid-template-columns: clamp(540px, 40vw, 650px) minmax(0, 1fr); }
+  .bottom-deck { grid-template-columns: clamp(540px, 40vw, 650px) minmax(0, 1fr) 300px; }
   .viewport-panel { display: flex; flex-direction: column; gap: 8px; }
   .viewport { flex: 1; height: auto; min-height: 0; }
   /* The acoustic card leaves the window and becomes a two-row strip under it. */
@@ -281,6 +292,9 @@ html, body, #app { width: 100%; height: 100%; margin: 0; overflow: hidden; }
   .viewport-panel .acoustics .bands > span:not(.band-heading) { padding-left: 12px; }
   .viewport-panel .acoustics .bands > span:nth-child(4) { padding-left: 0; }
   .viewport-panel .acoustics .band-heading, .viewport-panel .acoustics .band-track { display: none; }
+}
+@media (max-width: 1500px), (max-height: 800px) {
+  .bottom-deck { grid-template-columns: clamp(540px, 40vw, 650px) minmax(0, 1fr); }
 }
 @media (max-width: 1500px) {
   .work-grid { grid-template-columns: 262px minmax(0, 1fr) 278px; }

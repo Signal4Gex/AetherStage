@@ -8,7 +8,7 @@ import { SwitchBank } from './controls/SwitchBank'
 import { AudioEngine } from '../audio/engine'
 import { bounceWav } from '../audio/exporter'
 import { instruments, type Instrument } from '../audio/synthesizers'
-import { bandDecay, createDemo, createEmitter, emitterMotion, MAX_EMITTERS, positionEmitter, type Emitter } from '../studio/project'
+import { bandDecay, createDemo, createEmitter, emitterMotion, MAX_EMITTERS, positionEmitter, type Emitter, type Project } from '../studio/project'
 import { AcousticScene, type CameraView } from '../viewport/AcousticScene'
 import { asDecibels, levelLabel, PeakBar, StereoScope } from './meters'
 import { Timeline } from './timeline'
@@ -155,6 +155,13 @@ export function mountStudio(root: HTMLElement) {
       </section>
       <p class="panel emitter-controls metal empty-deck" data-el="empty-deck" hidden>Select or add an emitter to edit it.</p>
       <section class="panel timeline metal" aria-label="Arrangement" data-el="timeline"></section>
+      <section class="panel tone-panel metal" aria-label="Binaural beat generator" data-el="tone">
+        <div class="panel-heading tone-heading"><h2>BINAURAL BEATS</h2>
+          <button class="lit" data-el="tone-enabled" aria-pressed="false" title="Mix a binaural beat into the headphone output">ON</button></div>
+        <div data-el="tone-preset"></div>
+        <div class="tone-knobs"><div data-el="tone-beat"></div><div data-el="tone-carrier"></div><div data-el="tone-level"></div></div>
+        <output class="tone-readout" data-el="tone-readout"></output>
+      </section>
     </div>
     <footer class="status-line">
       <span data-el="status" role="status"><i></i> Ready to play</span>
@@ -315,13 +322,60 @@ export function mountStudio(root: HTMLElement) {
     console.info('AetherStage viewport unavailable', error)
   }
 
-  // At the smallest layouts the acoustic card moves from under the window into the right rail (see studio.css).
+  // Binaural beat generator: a pure tone at the carrier in the left ear and carrier + beat in the right.
+  type BeatPreset = '2' | '6' | '10' | '18' | '40'
+  const tone: NonNullable<Project['tone']> = { enabled: false, carrier: 200, difference: 10, level: 10 ** (-32 / 20) }
+  project.tone = tone
+  const toneButton = element<HTMLButtonElement>('tone-enabled')
+  const syncTone = () => {
+    toneButton.setAttribute('aria-pressed', String(tone.enabled))
+    tonePresets.set(String(tone.difference) as BeatPreset)
+    element('tone-readout').textContent = `L ${tone.carrier.toFixed(0)} Hz · R ${(tone.carrier + tone.difference).toFixed(1)} Hz`
+    syncAudio(true)
+  }
+  const tonePresets = new SwitchBank<BeatPreset>(element('tone-preset'), [
+    ['2', 'δ 2'], ['6', 'θ 6'], ['10', 'α 10'], ['18', 'β 18'], ['40', 'γ 40'],
+  ], 'Beat frequency preset in hertz', value => {
+    tone.difference = Number(value)
+    toneKnobs.beat.set(tone.difference)
+    syncTone()
+  })
+  const toneKnobs = {
+    beat: new RotaryKnob(element('tone-beat'), {
+      label: 'BEAT HZ', min: 0.5, max: 40, step: 0.1, initial: tone.difference, compact: true, color: 'var(--violet)',
+      display: value => value.toFixed(1),
+      onChange: value => { tone.difference = value; syncTone() },
+    }),
+    carrier: new RotaryKnob(element('tone-carrier'), {
+      label: 'CARRIER HZ', min: 60, max: 1000, step: 1, initial: tone.carrier, compact: true, color: 'var(--violet)',
+      display: value => value.toFixed(0),
+      onChange: value => { tone.carrier = value; syncTone() },
+    }),
+    level: new RotaryKnob(element('tone-level'), {
+      label: 'LEVEL DB', min: -60, max: -12, step: 0.5, initial: -32, compact: true, color: 'var(--violet)',
+      display: value => value.toFixed(1),
+      onChange: value => { tone.level = 10 ** (value / 20); syncTone() },
+    }),
+  }
+  toneButton.addEventListener('click', () => {
+    tone.enabled = !tone.enabled
+    if (tone.enabled) showToast('Binaural beats need headphones: each ear hears a different tone.')
+    syncTone()
+  }, { signal })
+
+  // At the smallest layouts the acoustic card and the beat generator move into the right rail (see studio.css).
   const acousticCard = root.querySelector<HTMLElement>('.acoustics')!
   const cardHome = acousticCard.parentElement!
   const smallLayout = matchMedia('(max-width: 1500px), (max-height: 800px)')
+  const tonePanel = element('tone')
+  const toneHome = tonePanel.parentElement!
   const placeCard = () => {
-    if (smallLayout.matches) root.querySelector('.mastering')!.append(acousticCard)
-    else cardHome.append(acousticCard)
+    const rail = root.querySelector('.mastering')!
+    if (smallLayout.matches) rail.append(acousticCard, tonePanel)
+    else {
+      cardHome.append(acousticCard)
+      toneHome.append(tonePanel)
+    }
   }
   smallLayout.addEventListener('change', placeCard, { signal })
   placeCard()
@@ -872,6 +926,7 @@ export function mountStudio(root: HTMLElement) {
   syncRoom()
   renderRack()
   syncTransport()
+  syncTone()
   frame = requestAnimationFrame(draw)
 
   return () => {
