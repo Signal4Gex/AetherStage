@@ -35,6 +35,8 @@ export interface Emitter {
   solo: boolean
 }
 
+export type ReverbMode = 'fdn' | 'conv'
+
 export interface Project {
   tone?: { enabled: boolean; carrier: number; difference: number; level: number }
   /** Master output gain and tone in dB, applied after the room and before the limiter (so exports match). */
@@ -43,6 +45,7 @@ export interface Project {
   bars: number
   loop: boolean
   material: MaterialId
+  reverb?: ReverbMode
   room: Room
   listener: Listener
   emitters: Emitter[]

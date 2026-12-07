@@ -167,7 +167,7 @@ it('stops at the end of a one-shot without wrapping while offline automation kee
   mixer.render([], left, right)
   expect(mixer.beat).toBe(32)
   project.epoch++
-  mixer.configure(packScene(data, project, project.startBeat, undefined, true), 0, left.length)
+  mixer.configure(packScene(data, project, project.startBeat, undefined, { offline: true }), 0, left.length)
   mixer.render([], left, right)
   expect(mixer.beat).toBeGreaterThan(32)
 })

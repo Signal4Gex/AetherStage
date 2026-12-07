@@ -18,6 +18,7 @@ self.onmessage = ({ data: rate }: MessageEvent<number>) => {
   const left = new Float32Array(128)
   const right = new Float32Array(128)
   const inputs: Float32Array[][] = []
+  const options = { masking: false }
   function run(blocks: number) {
     const start = performance.now()
     for (let i = 0; i < blocks; i++) {
@@ -29,7 +30,8 @@ self.onmessage = ({ data: rate }: MessageEvent<number>) => {
   run(500)
   for (let count = MAX_EMITTERS; count >= 0; count--) {
     for (let mode = 0; mode < 2; mode++) {
-      packScene(control, scene, 3, undefined, false, mode === 1)
+      options.masking = mode === 1
+      packScene(control, scene, 3, undefined, options)
       run(120)
       estimates[count + mode * (MAX_EMITTERS + 1)] = Math.min(run(140), run(140), run(140))
     }

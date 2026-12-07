@@ -1,6 +1,6 @@
 import workletUrl from './spatial-processor.ts?worker&url'
 import type { Clip } from './spatial-mixer'
-import { MAX_EMITTERS } from '../studio/project'
+import { CONVOLUTION_INPUT, Master } from './parameters'
 
 export interface OfflineAutomation {
   data: Float32Array
@@ -32,12 +32,14 @@ export async function loadProcessor(context: BaseAudioContext) {
 }
 
 export function createProcessor(context: BaseAudioContext, processorOptions: ProcessorOptions) {
+  const offline = processorOptions.automation !== undefined
+  const wet = !offline || processorOptions.initial[Master.Convolution] === 1
   return new AudioWorkletNode(context, 'aetherstage-spatial', {
-    numberOfInputs: processorOptions.automation ? 0 : MAX_EMITTERS,
-    numberOfOutputs: 1,
-    outputChannelCount: [2],
-    channelCount: 1,
-    channelCountMode: 'explicit',
+    numberOfInputs: offline ? Number(wet) : CONVOLUTION_INPUT + 1,
+    numberOfOutputs: wet ? 2 : 1,
+    outputChannelCount: wet ? [2, 2] : [2],
+    channelCount: 2,
+    channelCountMode: 'clamped-max',
     channelInterpretation: 'speakers',
     processorOptions,
   })

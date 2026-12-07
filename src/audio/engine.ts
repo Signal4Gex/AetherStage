@@ -1,6 +1,7 @@
 import { clamp, type Vec3 } from '../acoustics/raytracer'
 import { MAX_EMITTERS, type Emitter, type Project, type Stem } from '../studio/project'
-import { CONTROL_SIZE, packScene, REPORT_ENDED, REPORT_SIZE, REPORT_TRUE_PEAK_L, REPORT_TRUE_PEAK_R } from './parameters'
+import { CONTROL_SIZE, CONVOLUTION_INPUT, packScene, REPORT_ENDED, REPORT_SIZE, REPORT_TRUE_PEAK_L, REPORT_TRUE_PEAK_R } from './parameters'
+import { LiveConvolution } from './convolution'
 import type { Clip } from './spatial-mixer'
 import type { MipReply, MipRequest } from './mipmap.worker'
 import { FloatRing } from './transport'
@@ -88,6 +89,8 @@ export const AUDIO_ACCEPT = '.wav,.wave,.mp3,.m4a,.aac,.mp4,.ogg,.oga,.opus,.web
 export class AudioEngine {
   private context?: AudioContext
   private processor?: AudioWorkletNode
+  private convolution?: LiveConvolution
+  private readonly sceneOptions = { masking: false, convolution: false }
   private initializing?: Promise<void>
   private controlRing?: FloatRing
   private reportRing?: FloatRing
@@ -104,7 +107,6 @@ export class AudioEngine {
   private lastSent = -Infinity
   private decodeContext?: OfflineAudioContext
   private disposed = false
-  masking = false
   left?: AnalyserNode
   right?: AnalyserNode
 
@@ -116,6 +118,8 @@ export class AudioEngine {
   get sampleRate() { return this.context?.sampleRate ?? 48_000 }
   get ready() { return this.processor !== undefined }
   get transportMode() { return this.controlRing ? 'Shared memory' : 'Message port' }
+  get masking() { return this.sceneOptions.masking }
+  set masking(enabled: boolean) { this.sceneOptions.masking = enabled }
 
   async unlock(project: Project) {
     if (this.disposed) throw new Error('This audio engine is closed.')
@@ -139,12 +143,14 @@ export class AudioEngine {
     } else {
       this.controlBuffers = Array.from({ length: 3 }, () => new Float32Array(CONTROL_SIZE))
     }
+    this.sceneOptions.convolution = false
     const processor = createProcessor(context, {
-      initial: packScene(this.control, project, project.startBeat, undefined, false, this.masking),
+      initial: packScene(this.control, project, project.startBeat, undefined, this.sceneOptions),
       controls: this.controlRing?.buffer,
       reports: this.reportRing?.buffer,
     })
     this.processor = processor
+    this.convolution = new LiveConvolution(context, processor, CONVOLUTION_INPUT, this.onError)
     processor.port.onmessage = ({ data }: MessageEvent<FromProcessor>) => {
       if (data.type === 'control-buffer') this.controlBuffers.push(data.data)
       else {
@@ -154,6 +160,8 @@ export class AudioEngine {
     }
     processor.onprocessorerror = () => {
       this.onError('The audio worklet stopped unexpectedly. Press Play to restart the engine.')
+      this.convolution?.dispose()
+      this.convolution = undefined
       this.processor?.disconnect()
       this.processor?.port.close()
       this.processor = undefined
@@ -295,7 +303,8 @@ export class AudioEngine {
     this.previousPosition = { ...point }
     this.previousTime = now
     this.lastSent = now
-    packScene(this.control, project, beat, this.velocity, false, this.masking)
+    this.sceneOptions.convolution = this.convolution?.update(project) ?? false
+    packScene(this.control, project, beat, this.velocity, this.sceneOptions)
     if (this.controlRing) this.controlRing.push(this.control)
     else {
       const packet = this.controlBuffers.pop()
@@ -311,6 +320,8 @@ export class AudioEngine {
     for (const slot of this.mics.keys()) this.remove(slot)
     this.clips.clear()
     this.benchmark?.terminate()
+    this.convolution?.dispose()
+    this.convolution = undefined
     this.processor?.port.close()
     this.processor?.disconnect()
     if (this.context && this.context.state !== 'closed') await this.context.close()

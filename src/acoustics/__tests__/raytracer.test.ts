@@ -43,6 +43,15 @@ describe('image sources', () => {
     expect(traceReflections(source, head, room, materials.foam)[0].bandGains[2])
       .toBeLessThan(traceReflections(source, head, room, materials.glass)[0].bandGains[2])
   })
+
+  it('unfolds three specular wall hits and applies absorption at each hit', () => {
+    const paths = traceReflections(source, head, room, materials.wood, 3)
+    const path = paths.find(path => path.walls.join() === 'Left,Right,Left')!
+    expect(path.hits.map(hit => hit.x)).toEqual([-5, 5, -5])
+    expect(path.distance).toBeCloseTo(30, 12)
+    expect(path.delay).toBeCloseTo(30 / 343, 12)
+    expect(path.bandGains[1]).toBeCloseTo(((1 - materials.wood.absorption[1]) * (1 - materials.wood.scattering)) ** 1.5 / 30, 12)
+  })
 })
 
 describe('binaural and Doppler cues', () => {

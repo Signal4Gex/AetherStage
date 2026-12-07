@@ -10,7 +10,7 @@ import { bounceMp3, bounceWav, type ExportFormat } from '../audio/exporter'
 import { instruments, type Instrument } from '../audio/synthesizers'
 import { serializeSession, type PendingStem, type RestoredSession } from '../studio/session'
 import { clearSession, deleteFile, loadFile, saveSession, storeFile } from '../studio/storage'
-import { arrangementBars, bandDecay, createDemo, MASTER_DEFAULTS, createEmitter, emitterMotion, MAX_EMITTERS, positionEmitter, type Emitter, type Project, type Stem } from '../studio/project'
+import { arrangementBars, bandDecay, createDemo, MASTER_DEFAULTS, createEmitter, emitterMotion, MAX_EMITTERS, positionEmitter, type Emitter, type Project, type ReverbMode, type Stem } from '../studio/project'
 import { AcousticScene, type CameraView } from '../viewport/AcousticScene'
 import { asDecibels, levelLabel, PeakBar, StereoScope } from './meters'
 import { MidiLearn } from './midi-learn'
@@ -44,7 +44,12 @@ export function mountStudio(root: HTMLElement, restored?: RestoredSession, resto
         <div class="digit format-digit"><output data-el="rate">48.0 kHz</output><small>BINAURAL HRTF</small></div>
       </div>
       <div class="room-controls">
-        <div data-el="material"></div>
+        <div class="room-switches">
+          <div data-el="material"></div>
+          <div class="reverb-controls">
+            <span>REVERB</span><div data-el="reverb" title="FDN uses feedback delays. CONV uses a locally generated room impulse response."></div>
+          </div>
+        </div>
         <div class="room-dials"><div data-el="width"></div><div data-el="height"></div><div data-el="depth"></div></div>
       </div>
       <div class="transport-end">
@@ -322,6 +327,12 @@ export function mountStudio(root: HTMLElement, restored?: RestoredSession, resto
     syncRoom()
     syncAudio(true)
   })
+  const reverbBank = new SwitchBank<ReverbMode>(element('reverb'), [['fdn', 'FDN'], ['conv', 'CONV']], 'Reverb mode', mode => {
+    project.reverb = mode
+    reverbBank.set(mode)
+    syncAudio(true)
+  })
+  reverbBank.set(project.reverb ?? 'fdn')
   createKnob('bpm', 'tempo', {
     label: 'BPM', min: 60, max: 180, step: 1, initial: project.bpm, compact: true,
     onChange: value => {
@@ -924,7 +935,8 @@ export function mountStudio(root: HTMLElement, restored?: RestoredSession, resto
     const target = event.target instanceof HTMLElement ? event.target : null
     if (target?.closest('input, textarea, [contenteditable]')) return
     const key = event.key.toLowerCase()
-    if ((target === midiButton || target === maskButton) && (key === ' ' || key === 'enter')) return
+    if ((target === midiButton || target === maskButton || target?.closest('[data-el="reverb"]'))
+        && (key === ' ' || key === 'enter')) return
     if (key === 'escape') {
       if (!help.hidden) showHelp(false)
       else if (add.open) add.open = false

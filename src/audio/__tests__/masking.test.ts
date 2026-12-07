@@ -38,7 +38,7 @@ describe('octave masking meter', () => {
     const report = new Float32Array(REPORT_SIZE)
     const bandPower = (slot: number) => report[VOICE_MASK_OFFSET + slot * MASK_BANDS + 5]
     const render = (masking: boolean, blocks: number) => {
-      packScene(control, project, 0, undefined, false, masking)
+      packScene(control, project, 0, undefined, { masking })
       for (let block = 0; block < blocks; block++) {
         for (let i = 0; i < mic.length; i++) mic[i] = Math.sin(2 * Math.PI * 1050 * (block * mic.length + i) / rate)
         mixer.configure(control, 0, mic.length)

@@ -48,7 +48,7 @@ export function serializeSession(project: Project, userBars: number, fileOf: (st
     userBars,
     project: {
       tone: project.tone && { ...project.tone }, bpm: project.bpm, bars: project.bars, loop: project.loop,
-      material: project.material, room: { ...project.room }, listener: { ...project.listener }, emitters,
+      material: project.material, reverb: project.reverb ?? 'fdn', room: { ...project.room }, listener: { ...project.listener }, emitters,
     },
   }
 }
@@ -103,7 +103,7 @@ export function restoreSession(json: string): RestoredSession | undefined {
     }
     const project: Project = {
       tone, bpm: num(p.bpm, 60, 180), bars: Math.round(num(p.bars, 8, MAX_BARS)), loop: bool(p.loop),
-      material: oneOf<MaterialId>(p.material, materials), room, listener,
+      material: oneOf<MaterialId>(p.material, materials), reverb: p.reverb === 'conv' ? 'conv' : 'fdn', room, listener,
       emitters: [], playing: false, epoch: 0, startBeat: 0,
     }
     if (!Array.isArray(p.emitters) || p.emitters.length > MAX_EMITTERS) return undefined

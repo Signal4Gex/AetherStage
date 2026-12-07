@@ -1,4 +1,4 @@
-import { CONTROL_SIZE, REPORT_SIZE } from './parameters'
+import { CONTROL_SIZE, CONVOLUTION_INPUT, REPORT_SIZE } from './parameters'
 import { SpatialMixer } from './spatial-mixer'
 import { FloatRing } from './transport'
 import type { FromProcessor, OfflineAutomation, ProcessorOptions, ToProcessor } from './wiring'
@@ -61,12 +61,12 @@ class SpatialProcessor extends AudioWorkletProcessor {
       const timeline = this.automation
       const offset = Math.min(timeline.data.length / CONTROL_SIZE - 1, Math.floor(currentFrame / timeline.step)) * CONTROL_SIZE
       this.mixer.configure(timeline.data, offset, frames)
-      this.mixer.render(inputs, left, right, Math.max(0, timeline.contentFrames - currentFrame), true)
+      this.mixer.render(inputs, left, right, Math.max(0, timeline.contentFrames - currentFrame), true, outputs[1], inputs[0])
     } else {
       const start = this.readClock ? performance.now() : 0
       this.inputRing?.latest(this.control)
       this.mixer.configure(this.control, 0, frames)
-      this.mixer.render(inputs, left, right)
+      this.mixer.render(inputs, left, right, frames, false, outputs[1], inputs[CONVOLUTION_INPUT])
       if (this.readClock) {
         const percent = (performance.now() - start) * sampleRate / (10 * frames)
         if (Number.isFinite(percent)) {

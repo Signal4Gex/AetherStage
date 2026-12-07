@@ -41,7 +41,9 @@ html, body, #app { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .format-digit output { color: var(--readout); font-size: var(--value); line-height: 1.25; }
 .format-digit small { line-height: 1; }
 .room-controls { gap: 7px; }
-.room-controls .switch-bank button { padding-inline: 6px; }
+.room-switches { display: grid; gap: 3px; }
+.room-switches .switch-bank button { height: 27px; min-height: 27px; padding-inline: 6px; }
+.reverb-controls { display: flex; gap: 6px; align-items: center; color: var(--muted); --source-color: var(--accent); }
 .room-dials { gap: 3px; }
 .room-dials .knob.knob-compact { column-gap: 1px; }
 .room-dials .knob-compact .knob-value, .room-dials .knob-compact .knob-entry { width: 57px; }
@@ -316,6 +318,9 @@ html, body, #app { width: 100%; height: 100%; margin: 0; overflow: hidden; }
   .viewport-panel .acoustics .bands > span:not(.band-heading) { padding-left: 12px; }
   .viewport-panel .acoustics .bands > span:nth-child(4) { padding-left: 0; }
   .viewport-panel .acoustics .band-heading, .viewport-panel .acoustics .band-track { display: none; }
+}
+@media (max-width: 1600px) {
+  .room-switches { display: flex; align-items: center; gap: 8px; }
 }
 @media (max-width: 1500px), (max-height: 800px) {
   .bottom-deck { grid-template-columns: clamp(520px, 39vw, 650px) minmax(0, 1fr) 236px; }

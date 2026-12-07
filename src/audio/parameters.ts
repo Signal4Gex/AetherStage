@@ -4,7 +4,7 @@ import { decayProfile, emitterMotion, MAX_EMITTERS, type Project } from '../stud
 import { instrumentIds } from './synthesizers'
 import { MASK_BANDS } from './masking'
 
-export enum Master { Playing, Epoch, Bpm, Beats, Scale, Low, High, Wet, StartBeat, Loop, ToneLevel, ToneLeft, ToneRight, Output, Bass, Treble, Masking, Size }
+export enum Master { Playing, Epoch, Bpm, Beats, Scale, Low, High, Wet, StartBeat, Loop, ToneLevel, ToneLeft, ToneRight, Output, Bass, Treble, Masking, Convolution, Size }
 export enum Voice { Kind, Gain, Ratio, Delay, Air, Itd, ShelfL, ShelfR, Notch, NotchDb, Peak, Doppler, Size }
 export enum Tap { Delay, GainL, GainR, Air, Low, High, Size }
 export const TAP_COUNT = 6
@@ -20,10 +20,14 @@ export const REPORT_SIZE = VOICE_MASK_OFFSET + MAX_EMITTERS * MASK_BANDS
 export const STEM = 4
 export const MIC = 5
 export const INACTIVE = -1
+export const CONVOLUTION_INPUT = MAX_EMITTERS
+export const CONVOLUTION_MODE_FADE = 0.08
 const stationary = { x: 0, y: 0, z: 0 }
 
+interface SceneOptions { offline?: boolean; masking?: boolean; convolution?: boolean }
+
 export function packScene(
-  target: Float32Array, project: Project, motionBeat: number, listenerVelocity: Vec3 = stationary, offline = false, masking = false,
+  target: Float32Array, project: Project, motionBeat: number, listenerVelocity: Vec3 = stationary, options?: SceneOptions,
 ) {
   const profile = decayProfile(project)
   target[Master.Playing] = Number(project.playing)
@@ -45,8 +49,10 @@ export function packScene(
   target[Master.High] = profile.high
   target[Master.Wet] = profile.wet
   target[Master.StartBeat] = project.startBeat
+  const offline = options?.offline === true
   target[Master.Loop] = Number(offline || project.loop)
-  target[Master.Masking] = Number(masking)
+  target[Master.Masking] = Number(options?.masking === true)
+  target[Master.Convolution] = Number(options?.convolution ?? project.reverb === 'conv')
 
   for (let slot = 0; slot < MAX_EMITTERS; slot++) target[Master.Size + slot * VOICE_STRIDE + Voice.Kind] = INACTIVE
   const material = materials[project.material]
