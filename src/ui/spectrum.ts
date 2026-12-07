@@ -1,5 +1,8 @@
 import { clamp } from '../acoustics/raytracer'
 import type { AudioEngine } from '../audio/engine'
+import { MASK_BANDS, maskBandEdge } from '../audio/masking'
+import { VOICE_MASK_OFFSET } from '../audio/parameters'
+import type { Emitter } from '../studio/project'
 import { scaleColor, surface } from './canvas-surface'
 
 /** Lowest and highest frequencies on the analyser's log axis. */
@@ -46,6 +49,22 @@ export function bandPeak(spectrum: Float32Array, lo: number, hi: number) {
 export const spectrumBallistics = (shown: number, reading: number, dt: number) =>
   Math.max(spectrumFloorDb, reading, shown - spectrumFallDbPerSecond * dt)
 
+const maskFloor = 10 ** (-40 / 10)
+const maskRatio = 10 ** (6 / 10)
+const maskIndex = (slot: number, band: number) => VOICE_MASK_OFFSET + slot * MASK_BANDS + band
+
+export function bandIsMasked(levels: Float32Array, band: number, tracks: readonly Pick<Emitter, 'slot'>[]) {
+  for (let a = 0; a < tracks.length; a++) {
+    const first = levels[maskIndex(tracks[a].slot, band)]
+    if (first < maskFloor) continue
+    for (let b = 0; b < a; b++) {
+      const second = levels[maskIndex(tracks[b].slot, band)]
+      if (second >= maskFloor && first <= second * maskRatio && second <= first * maskRatio) return true
+    }
+  }
+  return false
+}
+
 /** Spectrum analyser drawn across the bottom of the 3D window from the engine's two `AnalyserNode`s. */
 export class SpectrumAnalyser {
   private readonly left = new Float32Array(1024)
@@ -57,9 +76,11 @@ export class SpectrumAnalyser {
   private base = 1
   private sampleRate = 0
   private resting = false
+  private readonly amber: string
   private readonly plate
 
-  constructor(canvas: HTMLCanvasElement) {
+  constructor(private readonly canvas: HTMLCanvasElement) {
+    this.amber = getComputedStyle(canvas).getPropertyValue('--readout').trim()
     this.plate = surface(canvas, (ctx, w, h, font) => {
       ctx.fillStyle = '#0b171f'
       ctx.fillRect(0, 0, w, h)
@@ -67,9 +88,8 @@ export class SpectrumAnalyser {
       ctx.textBaseline = 'middle'
       ctx.textAlign = 'left'
       ctx.fillStyle = scaleColor
-      ctx.fillText('SPECTRUM', 15, 16)
       ctx.fillText('Hz', 15, h - 11)
-      this.start = Math.ceil(30 + ctx.measureText('SPECTRUM').width)
+      this.start = 84
       this.end = w - 26
       this.base = h - 23
       ctx.textAlign = 'center'
@@ -88,6 +108,44 @@ export class SpectrumAnalyser {
   }
 
   private x(hz: number) { return this.start + (this.end - this.start) * logPosition(hz) }
+
+  setMasking(enabled: boolean) {
+    this.resting = false
+    this.shown.fill(spectrumFloorDb)
+    this.canvas.setAttribute('aria-label', enabled ? 'Per-track masking by octave band' : 'Frequency spectrum analyser')
+  }
+
+  drawMask(rate: number, tracks: readonly Emitter[], levels?: Float32Array) {
+    if (!levels && this.resting) return
+    const ctx = this.plate.reset()
+    this.resting = !levels
+    if (!levels || !tracks.length) return
+    for (let band = 0; band < MASK_BANDS; band++) {
+      const from = this.x(Math.max(spectrumMinHz, maskBandEdge(band, rate)))
+      const to = this.x(Math.min(spectrumMaxHz, maskBandEdge(band + 1, rate)))
+      if (to <= from) continue
+      const width = to - from
+      if (bandIsMasked(levels, band, tracks)) {
+        ctx.fillStyle = this.amber
+        ctx.globalAlpha = 0.24
+        ctx.fillRect(from, 0, width, this.base)
+        ctx.globalAlpha = 1
+        ctx.fillRect(from, 0, width, 2)
+      }
+      const stride = (width - 2) / tracks.length
+      let i = 0
+      for (const track of tracks) {
+        const power = levels[maskIndex(track.slot, band)]
+        const level = 10 * Math.log10(power)
+        const reach = (this.base - 2) * clamp((level - spectrumFloorDb) / (spectrumCeilingDb - spectrumFloorDb), 0, 1)
+        if (reach >= 1) {
+          ctx.fillStyle = track.color
+          ctx.fillRect(from + 1 + i * stride, this.base - reach, Math.max(1, stride - 1), reach)
+        }
+        i++
+      }
+    }
+  }
 
   /** `dt` in seconds. Reads the analysers only while playing; otherwise the bars fall to rest. */
   draw(engine: AudioEngine, playing: boolean, dt: number) {
@@ -122,4 +180,6 @@ export class SpectrumAnalyser {
     }
     this.resting = !live && quiet
   }
+
+  dispose() { this.plate.dispose() }
 }

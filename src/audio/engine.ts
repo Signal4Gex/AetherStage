@@ -104,6 +104,7 @@ export class AudioEngine {
   private lastSent = -Infinity
   private decodeContext?: OfflineAudioContext
   private disposed = false
+  masking = false
   left?: AnalyserNode
   right?: AnalyserNode
 
@@ -139,7 +140,7 @@ export class AudioEngine {
       this.controlBuffers = Array.from({ length: 3 }, () => new Float32Array(CONTROL_SIZE))
     }
     const processor = createProcessor(context, {
-      initial: packScene(this.control, project, project.startBeat),
+      initial: packScene(this.control, project, project.startBeat, undefined, false, this.masking),
       controls: this.controlRing?.buffer,
       reports: this.reportRing?.buffer,
     })
@@ -265,7 +266,7 @@ export class AudioEngine {
     const solo = project.emitters.some(emitter => emitter.solo)
     const voices = project.emitters.filter(emitter => !emitter.mute && (!solo || emitter.solo)).length
     const measured = Number.isFinite(this.reports[4]) && this.reports[4] >= 0 && synced
-    const benchmark = this.estimate?.[voices] ?? NaN
+    const benchmark = this.estimate?.[voices + (this.masking ? MAX_EMITTERS + 1 : 0)] ?? NaN
     const estimate = Number.isFinite(benchmark) ? benchmark : 1 + 1.7 * voices
     const load = project.playing ? clamp(measured ? this.reports[4] : estimate, 0, 100) : 0
     return {
@@ -294,7 +295,7 @@ export class AudioEngine {
     this.previousPosition = { ...point }
     this.previousTime = now
     this.lastSent = now
-    packScene(this.control, project, beat, this.velocity)
+    packScene(this.control, project, beat, this.velocity, false, this.masking)
     if (this.controlRing) this.controlRing.push(this.control)
     else {
       const packet = this.controlBuffers.pop()

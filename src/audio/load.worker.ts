@@ -12,7 +12,7 @@ self.onmessage = ({ data: rate }: MessageEvent<number>) => {
     emitter.center.x = (i % 5) * 0.9 - 2
     scene.emitters.push(emitter)
   }
-  const estimates = new Float32Array(MAX_EMITTERS + 1)
+  const estimates = new Float32Array(2 * (MAX_EMITTERS + 1))
   const control = emptyControl()
   const mixer = new SpatialMixer(rate, true)
   const left = new Float32Array(128)
@@ -28,9 +28,11 @@ self.onmessage = ({ data: rate }: MessageEvent<number>) => {
   }
   run(500)
   for (let count = MAX_EMITTERS; count >= 0; count--) {
-    packScene(control, scene, 3)
-    run(120)
-    estimates[count] = Math.min(run(140), run(140), run(140))
+    for (let mode = 0; mode < 2; mode++) {
+      packScene(control, scene, 3, undefined, false, mode === 1)
+      run(120)
+      estimates[count + mode * (MAX_EMITTERS + 1)] = Math.min(run(140), run(140), run(140))
+    }
     scene.emitters.pop()
   }
   self.postMessage(estimates)

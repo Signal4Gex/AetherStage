@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { bandBins, bandPeak, logPosition, spectrumBallistics, spectrumFallDbPerSecond, spectrumFloorDb } from '../spectrum'
+import { MASK_BANDS } from '../../audio/masking'
+import { REPORT_SIZE, VOICE_MASK_OFFSET } from '../../audio/parameters'
+import { bandBins, bandIsMasked, bandPeak, logPosition, spectrumBallistics, spectrumFallDbPerSecond, spectrumFloorDb } from '../spectrum'
 import { ballistics, dbfsToVu, vuAngle, vuAngles, vuIntegrationSeconds, vuMarks, vuPosition, vuReferenceDb } from '../vu'
 
 describe('VU meter', () => {
@@ -46,6 +48,21 @@ describe('VU meter', () => {
 })
 
 describe('spectrum analyser', () => {
+  it('flags comparable audible tracks even when a louder track shares the band', () => {
+    const levels = new Float32Array(REPORT_SIZE)
+    const tracks = [{ slot: 0 }, { slot: 4 }, { slot: 7 }]
+    const set = (slot: number, db: number) => { levels[VOICE_MASK_OFFSET + slot * MASK_BANDS + 5] = 10 ** (db / 10) }
+    set(0, -10)
+    set(4, -34)
+    set(7, -39)
+    expect(bandIsMasked(levels, 5, tracks)).toBe(true)
+    expect(bandIsMasked(levels, 4, tracks)).toBe(false)
+    set(7, -41)
+    expect(bandIsMasked(levels, 5, tracks)).toBe(false)
+    set(4, -30)
+    set(7, -37)
+    expect(bandIsMasked(levels, 5, tracks)).toBe(false)
+  })
   const sampleRate = 48_000
   const fftSize = 2048
 

@@ -99,7 +99,10 @@ export function mountStudio(root: HTMLElement, restored?: RestoredSession, resto
           <div class="viewport-unavailable" data-el="webgl" role="status" hidden>WebGL 2 is unavailable. You can still play, mix, and export the scene.</div>
           <div class="viewport-hint"><span data-el="view-help">Drag to orbit · Shift + drag objects to elevate</span></div>
           <div class="drop-overlay" data-el="drop" hidden><b>Drop to place emitter</b><span>The sound source will appear at this point.</span></div>
-          <div class="spectrum-frame"><canvas data-el="spectrum" aria-label="Frequency spectrum analyser"></canvas></div>
+          <div class="spectrum-frame">
+            <button type="button" class="mask-switch" data-el="mask" aria-pressed="false" aria-label="Spectrum masking view" title="Show per-track octave bands. Amber marks tracks within 6 dB of one another above −40 dBFS.">MASK</button>
+            <canvas data-el="spectrum" aria-label="Frequency spectrum analyser"></canvas>
+          </div>
         </div>
         <section class="acoustics" aria-label="Acoustic engine">
           <h3>ACOUSTIC ENGINE</h3>
@@ -223,6 +226,13 @@ export function mountStudio(root: HTMLElement, restored?: RestoredSession, resto
   const spectrum = new SpectrumAnalyser(element<HTMLCanvasElement>('spectrum'))
   const abort = new AbortController()
   const signal = abort.signal
+  const maskButton = element<HTMLButtonElement>('mask')
+  maskButton.addEventListener('click', () => {
+    engine.masking = !engine.masking
+    maskButton.setAttribute('aria-pressed', String(engine.masking))
+    spectrum.setMasking(engine.masking)
+    syncAudio(true)
+  }, { signal })
   const midiButton = element<HTMLButtonElement>('midi')
   const midi = new MidiLearn({
     onMessage: showToast,
@@ -914,7 +924,7 @@ export function mountStudio(root: HTMLElement, restored?: RestoredSession, resto
     const target = event.target instanceof HTMLElement ? event.target : null
     if (target?.closest('input, textarea, [contenteditable]')) return
     const key = event.key.toLowerCase()
-    if (target === midiButton && (key === ' ' || key === 'enter')) return
+    if ((target === midiButton || target === maskButton) && (key === ' ' || key === 'enter')) return
     if (key === 'escape') {
       if (!help.hidden) showHelp(false)
       else if (add.open) add.open = false
@@ -1010,7 +1020,8 @@ export function mountStudio(root: HTMLElement, restored?: RestoredSession, resto
     needles.right = ballistics(needles.right, vuPosition(scope.rmsRight), dt)
     if (Math.abs(needles.left - needles.drawnLeft) > 1e-4) vuLeft(needles.drawnLeft = needles.left, 1)
     if (Math.abs(needles.right - needles.drawnRight) > 1e-4) vuRight(needles.drawnRight = needles.right, 1)
-    spectrum.draw(engine, project.playing, dt)
+    if (engine.masking) spectrum.drawMask(engine.sampleRate, project.emitters, project.playing ? data.levels : undefined)
+    else spectrum.draw(engine, project.playing, dt)
     const hold = Math.max(meterL.draw(asDecibels(data.truePeakL), now, dt), meterR.draw(asDecibels(data.truePeakR), now, dt))
     scopePhase.style.left = `${50 + correlation * 50}%`
     scopePhase.classList.toggle('out-of-phase', correlation < -0.2)
@@ -1111,6 +1122,7 @@ export function mountStudio(root: HTMLElement, restored?: RestoredSession, resto
     window.clearInterval(saveTimer)
     cancelAnimationFrame(frame)
     timeline.dispose()
+    spectrum.dispose()
     labelInsets.disconnect()
     scene?.dispose()
     void engine.dispose()
