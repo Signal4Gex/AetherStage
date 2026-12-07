@@ -1,4 +1,4 @@
-import { Biquad, DelayLine, smoothing } from './dsp'
+import { Biquad, cubic, DelayLine, smoothing } from './dsp'
 import { FdnReverb } from './fdn-reverb'
 import { StereoTruePeak } from './true-peak'
 import { Loudness } from './loudness'
@@ -6,10 +6,45 @@ import { CONTROL_SIZE, INACTIVE, Master, MIC, REPORT_ENDED, REPORT_TRUE_PEAK_L, 
 import { Synthesizer } from './synthesizers'
 import { MAX_EMITTERS } from '../studio/project'
 
+/** Master limiter ceiling: -1 dBFS leaves headroom for MP3 encoding and intersample peaks. */
+export const LIMIT_CEILING = 10 ** (-1 / 20)
+
 export interface Clip {
   slot: number
+  /** Mono sum (mid) of the song; this is what is placed in the room. */
   pcm: Float32Array
+  /** Stereo difference (side) of a stereo song, kept so uploads stay wide; absent for mono files. */
+  side?: Float32Array
   sampleRate: number
+  /** Tempo the song plays at its own speed; at other tempos it varispeeds (pitch follows, like a turntable). */
+  bpm: number
+  /** Anti-aliased half- and quarter-rate copies of pcm / side (dsp.halfRate), read when the song plays fast. */
+  mips?: Float32Array[]
+  sideMips?: Float32Array[]
+}
+
+/** Varispeed ratios where reading crossfades to the next coarser mipmap (over MIP_FADE) to stop treble aliasing. */
+const MIP_START = [1.3, 2.1]
+const MIP_FADE = 0.2
+
+function readAt(samples: Float32Array, frame: number) {
+  const index = Math.floor(frame)
+  return cubic(samples[index - 1] ?? 0, samples[index] ?? 0, samples[index + 1] ?? 0, samples[index + 2] ?? 0, frame - index)
+}
+
+/** Reads a clip channel at a full-rate frame and playback speed, blending mipmap levels as speed rises. */
+function readMip(samples: Float32Array, mips: Float32Array[] | undefined, frame: number, speed: number) {
+  let level = 0
+  let blend = 0
+  for (let i = 0; i < MIP_START.length && mips && i < mips.length; i++) {
+    if (speed <= MIP_START[i]) break
+    level = i
+    blend = Math.min(1, (speed - MIP_START[i]) / MIP_FADE)
+    if (blend === 1) { level = i + 1; blend = 0 }
+  }
+  const fine = level === 0 ? readAt(samples, frame) : readAt(mips![level - 1], frame / 2 ** level)
+  if (blend === 0) return fine
+  return fine + blend * (readAt(mips![level], frame / 2 ** (level + 1)) - fine)
 }
 
 type Inputs = readonly (readonly Float32Array[])[]
@@ -19,6 +54,10 @@ class SpatialVoice {
   private readonly ear: DelayLine
   private readonly synth: Synthesizer
   private readonly air = new Biquad()
+  // The side channel follows the mid through its own delay and air filter so the two stay aligned under Doppler.
+  private readonly sideLine: DelayLine
+  private readonly sideAir = new Biquad()
+  private sideSample = 0
   private readonly shelfL = new Biquad()
   private readonly shelfR = new Biquad()
   private readonly pinna = new Biquad()
@@ -55,6 +94,7 @@ class SpatialVoice {
   constructor(private readonly rate: number, slot: number, private readonly meters: boolean) {
     this.source = new DelayLine(rate * 0.5)
     this.ear = new DelayLine(rate * 0.001)
+    this.sideLine = new DelayLine(rate * 0.5)
     this.synth = new Synthesizer(rate, 0x315fba71 ^ ((slot + 1) * 82597))
     this.smooth = smoothing(0.015, rate)
     this.filterSmooth = smoothing(0.035, rate)
@@ -86,6 +126,7 @@ class SpatialVoice {
     this.notchDb += slew * (data[offset + Voice.NotchDb] - this.notchDb)
     this.peak += slew * (data[offset + Voice.Peak] - this.peak)
     this.air.tune('lowpass', this.rate, this.cutoff, Math.SQRT1_2)
+    this.sideAir.tune('lowpass', this.rate, this.cutoff, Math.SQRT1_2)
     this.shelfL.tune('highshelf', this.rate, 1500, Math.SQRT1_2, this.shelfLDb)
     this.shelfR.tune('highshelf', this.rate, 1500, Math.SQRT1_2, this.shelfRDb)
     this.pinna.tune('peak', this.rate, this.notch, 3.5, this.notchDb)
@@ -107,25 +148,31 @@ class SpatialVoice {
     }
   }
 
-  private readClip(seconds: number, loopSeconds: number) {
+  /** Reads mid (returned) and side (into sideSample) at the transport position with cubic interpolation. */
+  private readClip(loopBeat: number, loopBeats: number, bpm: number) {
+    this.sideSample = 0
     const clip = this.clip
     if (!clip) return 0
+    // Position comes from the beat, so the song can never drift from the grid or the playhead.
+    const seconds = loopBeat * 60 / clip.bpm
+    const loopSeconds = loopBeats * 60 / clip.bpm
     const frame = seconds * clip.sampleRate
-    const index = Math.floor(frame)
     const samples = clip.pcm
-    if (index >= samples.length) return 0
+    if (frame >= samples.length) return 0
     const fadeFrames = clip.sampleRate * 0.008
-    const fade = Math.min(1, frame / fadeFrames, (Math.min(samples.length, loopSeconds * clip.sampleRate) - frame) / fadeFrames)
-    return Math.max(0, fade) * (samples[index] + (frame - index) * ((samples[index + 1] ?? 0) - samples[index]))
+    const fade = Math.max(0, Math.min(1, frame / fadeFrames, (Math.min(samples.length, loopSeconds * clip.sampleRate) - frame) / fadeFrames))
+    const speed = bpm / clip.bpm
+    if (clip.side) this.sideSample = fade * readMip(clip.side, clip.sideMips, frame, speed)
+    return fade * readMip(samples, clip.mips, frame, speed)
   }
 
-  tick(playing: boolean, beat: number, seconds: number, loopSeconds: number, mic: number) {
+  tick(playing: boolean, beat: number, loopBeats: number, mic: number, bpm: number) {
     this.left = this.right = this.wet = 0
     if (this.kind === INACTIVE) return
     let sample = 0
     let spread = 0
     if (playing) {
-      if (this.kind === STEM) sample = this.readClip(seconds, loopSeconds)
+      if (this.kind === STEM) sample = this.readClip(beat, loopBeats, bpm)
       else if (this.kind === MIC) sample = Number.isFinite(mic) ? mic : 0
       else {
         sample = this.synth.tick(this.kind, beat)
@@ -140,16 +187,22 @@ class SpatialVoice {
       return
     }
     this.source.write(sample * this.gain)
+    this.sideLine.write(this.sideSample * this.gain)
     this.ratio += this.smooth * (this.targetRatio - this.ratio)
     // Moving the read head by 1-ratio changes pitch. A slow bounded servo follows geometric path length.
     const correction = 0.0012 * (this.targetDelay - this.delay)
     const velocity = Math.max(-1, Math.min(0.5, 1 - this.ratio + correction))
     this.delay = Math.max(0, Math.min(this.rate * 0.49, this.delay + velocity))
-    const direct = this.source.read(this.delay) * this.directGain
+    const direct = this.source.readCubic(this.delay) * this.directGain
     this.ear.write(this.presence.tick(this.pinna.tick(this.air.tick(direct))))
     this.itd += this.smooth * (this.targetItd - this.itd)
-    let left = this.shelfL.tick(this.ear.read(Math.max(0, this.itd)))
-    let right = this.shelfR.tick(this.ear.read(Math.max(0, -this.itd)))
+    let left = this.shelfL.tick(this.ear.readCubic(Math.max(0, this.itd)))
+    let right = this.shelfR.tick(this.ear.readCubic(Math.max(0, -this.itd)))
+    if (this.kind === STEM) {
+      const side = this.sideAir.tick(this.sideLine.readCubic(this.delay) * this.directGain)
+      left += side
+      right -= side
+    }
     const width = spread * this.gain * this.directGain * 0.075
     left += width
     right -= width
@@ -179,6 +232,9 @@ class SpatialVoice {
   reset() {
     this.source.reset()
     this.ear.reset()
+    this.sideLine.reset()
+    this.sideAir.reset()
+    this.sideSample = 0
     this.synth.reset()
     this.air.reset()
     this.pinna.reset()
@@ -199,14 +255,42 @@ export class SpatialMixer {
   private readonly loudness: Loudness | undefined
   private readonly truePeak: StereoTruePeak | undefined
   private readonly fadeCoefficient: number
+  // Linked stereo lookahead limiter, -1 dBFS ceiling. The signal is delayed 2 ms so gain can fall smoothly before
+  // a peak arrives, and the detected peak is held for 25 ms (longer than a bass cycle) so gain never ripples
+  // within a waveform, which is what makes plain fast limiters distort bass.
+  private limit = 1
+  private readonly lookL: Float32Array
+  private readonly lookR: Float32Array
+  private lookIndex = 0
+  private held = 0
+  private holdLeft = 0
+  private readonly holdFrames: number
+  private readonly attack: number
+  private readonly bassL = new Biquad()
+  private readonly bassR = new Biquad()
+  private readonly trebleL = new Biquad()
+  private readonly trebleR = new Biquad()
+  private bassDb = NaN
+  private trebleDb = NaN
+  private outputGain = 1
+  private outputTarget = 1
+  private readonly release: number
+  private toneGain = 0
+  private toneTarget = 0
+  private phaseL = 0
+  private phaseR = 0
+  private stepL = 0
+  private stepR = 0
   private bpmStep = 0
   private bpm = 110
   private loopBeats = 32
-  private loopSeconds = 0
   private loop = true
   private finishBeat = Infinity
   private playing = false
   private epoch = -1
+  // Tempo glides over ~30 ms so dragging the BPM knob bends pitch smoothly instead of in block-sized steps.
+  private bpmTarget = 0
+  private readonly tempoSlew: number
   private masterGain = 0
   private wet = 0
   private targetWet = 0
@@ -220,6 +304,13 @@ export class SpatialMixer {
     this.loudness = meters ? new Loudness(rate) : undefined
     this.truePeak = meters ? new StereoTruePeak() : undefined
     this.fadeCoefficient = smoothing(0.012, rate)
+    this.release = smoothing(0.25, rate)
+    this.tempoSlew = smoothing(0.03, rate)
+    this.attack = smoothing(0.0004, rate)
+    this.holdFrames = Math.round(0.025 * rate)
+    const look = Math.round(0.002 * rate)
+    this.lookL = new Float32Array(look)
+    this.lookR = new Float32Array(look)
   }
 
   install(clip: Clip) { this.voices[clip.slot].clip = clip }
@@ -239,14 +330,39 @@ export class SpatialMixer {
       this.reverb.reset()
       this.loudness?.reset()
       this.truePeak?.reset()
+      this.lookL.fill(0)
+      this.lookR.fill(0)
+      this.held = this.holdLeft = 0
+      this.limit = 1
       for (let i = 0; i < this.voices.length; i++) {
         this.voices[i].reset()
         this.voices[i].kind = INACTIVE
       }
     }
+    this.toneTarget = data[offset + Master.ToneLevel]
+    this.outputTarget = 10 ** (data[offset + Master.Output] / 20)
+    if (reset) this.outputGain = this.outputTarget
+    const bass = data[offset + Master.Bass]
+    const treble = data[offset + Master.Treble]
+    if (bass !== this.bassDb) {
+      this.bassDb = bass
+      this.bassL.tune('lowshelf', this.rate, 105, Math.SQRT1_2, bass)
+      this.bassR.tune('lowshelf', this.rate, 105, Math.SQRT1_2, bass)
+    }
+    if (treble !== this.trebleDb) {
+      this.trebleDb = treble
+      this.trebleL.tune('highshelf', this.rate, 7_500, Math.SQRT1_2, treble)
+      this.trebleR.tune('highshelf', this.rate, 7_500, Math.SQRT1_2, treble)
+    }
+    this.stepL = Math.min(0.495, data[offset + Master.ToneLeft] / this.rate)
+    this.stepR = Math.min(0.495, data[offset + Master.ToneRight] / this.rate)
+    if (reset) {
+      this.phaseL = this.phaseR = this.toneGain = 0
+    }
     this.playing = data[offset + Master.Playing] === 1
     this.bpm = data[offset + Master.Bpm]
-    this.bpmStep = this.bpm / (60 * this.rate)
+    this.bpmTarget = this.bpm / (60 * this.rate)
+    if (reset || this.bpmStep === 0) this.bpmStep = this.bpmTarget
     const length = data[offset + Master.Beats]
     const loop = data[offset + Master.Loop] === 1
     if (reset || loop !== this.loop || length !== this.loopBeats) {
@@ -254,7 +370,6 @@ export class SpatialMixer {
     }
     this.loop = loop
     this.loopBeats = length
-    this.loopSeconds = this.loopBeats * 60 / this.bpm
     this.targetWet = data[offset + Master.Wet]
     this.reverb.configure(data[offset + Master.Scale], data[offset + Master.Low], data[offset + Master.High])
     this.count = 0
@@ -273,22 +388,32 @@ export class SpatialMixer {
       const playing = this.playing && this.beat < this.finishBeat && frame < contentFrames
       if (this.masterGain < 1e-6 && !playing && !includeTail) {
         left[frame] = right[frame] = 0
+        this.lookL[this.lookIndex] = this.lookR[this.lookIndex] = 0
+        this.lookIndex = (this.lookIndex + 1) % this.lookL.length
         continue
       }
       let l = 0
       let r = 0
+      this.toneGain += this.fadeCoefficient * ((playing ? this.toneTarget : 0) - this.toneGain)
+      if (this.toneGain > 1e-7) {
+        if (this.stepL > 0) l = this.toneGain * Math.sin(2 * Math.PI * this.phaseL)
+        if (this.stepR > 0) r = this.toneGain * Math.sin(2 * Math.PI * this.phaseR)
+        this.phaseL = (this.phaseL + this.stepL) % 1
+        this.phaseR = (this.phaseR + this.stepR) % 1
+      }
       let wet = 0
       const loopBeat = this.beat % this.loopBeats
-      const seconds = loopBeat * (60 / this.bpm)
+      const bpm = this.bpmStep * 60 * this.rate
       for (let i = 0; i < this.count; i++) {
         const voice = this.active[i]
         const mic = voice.kind === MIC ? inputs[this.slots[i]]?.[0]?.[frame] ?? 0 : 0
-        voice.tick(playing, loopBeat, seconds, this.loopSeconds, mic)
+        voice.tick(playing, loopBeat, this.loopBeats, mic, bpm)
         l += voice.left
         r += voice.right
         wet += voice.wet
       }
       if (playing) {
+        this.bpmStep += this.tempoSlew * (this.bpmTarget - this.bpmStep)
         this.beat = Math.min(this.finishBeat, this.beat + this.bpmStep)
       }
       this.reverb.tick(wet)
@@ -296,14 +421,24 @@ export class SpatialMixer {
       this.masterGain += this.fadeCoefficient * (Number(playing || includeTail) - this.masterGain)
       l = (l + this.wet * this.reverb.left) * this.masterGain
       r = (r + this.wet * this.reverb.right) * this.masterGain
-      // A linked, instantaneous soft knee preserves stereo balance at overload.
+      this.outputGain += this.fadeCoefficient * (this.outputTarget - this.outputGain)
+      l = this.trebleL.tick(this.bassL.tick(l)) * this.outputGain
+      r = this.trebleR.tick(this.bassR.tick(r)) * this.outputGain
       const peak = Math.max(Math.abs(l), Math.abs(r))
-      if (peak > 0.8) {
-        const delta = peak - 0.8
-        const scale = (0.8 + delta / (1 + 5 * delta)) / peak
-        l *= scale
-        r *= scale
-      }
+      if (peak >= this.held) {
+        this.held = peak
+        this.holdLeft = this.holdFrames
+      } else if (--this.holdLeft <= 0) this.held = peak
+      const needed = this.held > LIMIT_CEILING ? LIMIT_CEILING / this.held : 1
+      this.limit += (needed < this.limit ? this.attack : this.release) * (needed - this.limit)
+      const delayedL = this.lookL[this.lookIndex]
+      const delayedR = this.lookR[this.lookIndex]
+      this.lookL[this.lookIndex] = l
+      this.lookR[this.lookIndex] = r
+      this.lookIndex = (this.lookIndex + 1) % this.lookL.length
+      // The smoothed gain lands within the lookahead; the clamp only catches the rare residue.
+      l = Math.max(-LIMIT_CEILING, Math.min(LIMIT_CEILING, delayedL * this.limit))
+      r = Math.max(-LIMIT_CEILING, Math.min(LIMIT_CEILING, delayedR * this.limit))
       left[frame] = l
       right[frame] = r
       this.loudness?.tick(l, r)

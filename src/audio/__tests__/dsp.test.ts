@@ -193,3 +193,21 @@ it('scales the early reflection send without changing direct gain or late decay'
   expect(data[Master.Size + Voice.Gain]).toBe(direct)
   expect(data[Master.Wet]).toBe(late)
 })
+
+it.each([0, 2, 6, 10, 18, 40])('renders a %i Hz interaural difference', difference => {
+  const project = createDemo()
+  project.emitters = []
+  project.playing = true
+  project.tone = { enabled: true, carrier: 200, difference, level: 0.05 }
+  const mixer = new SpatialMixer(48000, false)
+  const left = new Float32Array(48000), right = new Float32Array(48000)
+  mixer.configure(packScene(emptyControl(), project, 0), 0, 128)
+  mixer.render([], left, right)
+  function cycles(samples: Float32Array) {
+    let count = 0
+    for (let i = 1; i < samples.length; i++) if (samples[i - 1] <= 0 && samples[i] > 0) count++
+    return count
+  }
+  expect(cycles(left)).toBe(200)
+  expect(cycles(right)).toBe(200 + difference)
+})

@@ -1,6 +1,7 @@
 import { normalizedSample } from './dsp'
 import { toClip } from './engine'
 import { CONTROL_SIZE, packScene } from './parameters'
+import type { Mp3Reply, Mp3Request } from './mp3.worker'
 import { createProcessor, loadProcessor } from './wiring'
 import { decayProfile, type Project } from '../studio/project'
 
@@ -43,7 +44,10 @@ export function encodeWav24(left: Float32Array, right: Float32Array, rate = EXPO
   return bytes
 }
 
-export async function bounceWav(project: Project, progress: (fraction: number) => void) {
+export type ExportFormat = 'wav' | 'mp3'
+
+/** Renders the arrangement and its reverb tail offline; progress runs from 0 to 1 over the render. */
+async function renderMix(project: Project, progress: (fraction: number) => void) {
   const snapshot: Project = {
     ...project, playing: true, startBeat: 0, listener: { ...project.listener }, room: { ...project.room },
     emitters: project.emitters.map(emitter => ({ ...emitter, center: { ...emitter.center }, source: { ...emitter.source } })),
@@ -78,18 +82,47 @@ export async function bounceWav(project: Project, progress: (fraction: number) =
   for (let i = 1; i < 10; i++) {
     const time = Math.floor(total * i / (10 * 128)) * 128 / EXPORT_RATE
     void context.suspend(time).then(() => {
-      progress(0.14 + i * 0.079)
+      progress(0.14 + i * 0.086)
       return context.resume()
     }).catch(error => renderError?.(error))
   }
   try {
     const buffer = await Promise.race([context.startRendering(), failed])
-    progress(0.94)
-    await new Promise<void>(resolve => setTimeout(resolve, 0))
-    const bytes = encodeWav24(buffer.getChannelData(0), buffer.getChannelData(1))
     progress(1)
-    return new Blob([bytes], { type: 'audio/wav' })
+    return buffer
   } finally {
     node.port.close()
+  }
+}
+
+/** Bounces the mix to 24-bit / 48 kHz WAV. */
+export async function bounceWav(project: Project, progress: (fraction: number) => void) {
+  const buffer = await renderMix(project, fraction => progress(fraction * 0.94))
+  await new Promise<void>(resolve => setTimeout(resolve, 0))
+  const bytes = encodeWav24(buffer.getChannelData(0), buffer.getChannelData(1))
+  progress(1)
+  return new Blob([bytes], { type: 'audio/wav' })
+}
+
+/** Bounces the mix to a 320 kbps stereo MP3, encoding in a worker. */
+export async function bounceMp3(project: Project, progress: (fraction: number) => void) {
+  const buffer = await renderMix(project, fraction => progress(fraction * 0.7))
+  const worker = new Worker(new URL('./mp3.worker.ts', import.meta.url), { type: 'module' })
+  try {
+    const left = buffer.getChannelData(0).slice()
+    const right = buffer.getChannelData(1).slice()
+    const parts = await new Promise<Uint8Array[]>((resolve, reject) => {
+      worker.onmessage = ({ data }: MessageEvent<Mp3Reply>) => {
+        if (data.type === 'progress') progress(0.7 + 0.3 * data.fraction)
+        else if (data.type === 'done') resolve(data.parts)
+        else reject(new Error(data.message))
+      }
+      worker.onerror = () => reject(new Error('The MP3 encoder could not start.'))
+      const request: Mp3Request = { left, right, rate: EXPORT_RATE, kbps: 320 }
+      worker.postMessage(request, [left.buffer, right.buffer])
+    })
+    return new Blob(parts as BlobPart[], { type: 'audio/mpeg' })
+  } finally {
+    worker.terminate()
   }
 }

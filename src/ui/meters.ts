@@ -1,5 +1,6 @@
 import { clamp } from '../acoustics/raytracer'
 import type { AudioEngine } from '../audio/engine'
+import { canvasFont, fontPixels } from './typography'
 
 export const asDecibels = (linear: number) => linear > 1e-6 ? 20 * Math.log10(linear) : -120
 export const levelLabel = (db: number) => db <= -100 ? '−∞' : db.toFixed(1)
@@ -16,6 +17,9 @@ export class StereoScope {
   private centerY = 0
   private radius = 0
   private correlation = 0
+  /** RMS of the last analysed block per channel; 0 when stopped. Feeds the VU needles. */
+  rmsLeft = 0
+  rmsRight = 0
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     this.paint = canvas.getContext('2d')
@@ -28,15 +32,19 @@ export class StereoScope {
       canvas.width = pw
       canvas.height = ph
     }
-    this.centerX = width / 2
-    this.centerY = height / 2
-    this.radius = Math.min(width, height) * 0.42
-    const x = this.centerX
-    const y = this.centerY
-    const radius = this.radius
     const g = this.grid
     g.setTransform(dpr, 0, 0, dpr, 0, 0)
     this.phosphor.setTransform(dpr, 0, 0, dpr, 0, 0)
+    // Scale labels use the 15px type floor, so the circle leaves a margin for them on every side.
+    g.font = this.paint ? canvasFont(this.paint) : '500 15px monospace'
+    const text = fontPixels(g.font)
+    const side = g.measureText('S+').width + 8
+    this.centerX = width / 2
+    this.centerY = height / 2
+    this.radius = Math.max(8, Math.min(width / 2 - side, height / 2 - text * 1.35))
+    const x = this.centerX
+    const y = this.centerY
+    const radius = this.radius
     const ramp = g.createRadialGradient(x, y, 0, x, y, radius * 1.72)
     ramp.addColorStop(0, '#102420')
     ramp.addColorStop(1, '#070d15')
@@ -61,24 +69,25 @@ export class StereoScope {
     g.moveTo(x + trace, y - trace)
     g.lineTo(x - trace, y + trace)
     g.stroke()
-    g.fillStyle = '#9db6bd'
-    g.font = '8px monospace'
+    g.fillStyle = '#bfc2c2'
     g.textAlign = 'center'
-    g.fillText('M +', x, y - radius - 3)
-    g.fillText('M −', x, y + radius + 10)
-    g.fillText('L', x - trace - 5, y - trace - 1)
-    g.fillText('R', x + trace + 5, y - trace - 1)
-    g.fillText('S−', x - radius - 9, y + 3)
-    g.fillText('S+', x + radius + 9, y + 3)
-    g.fillStyle = '#6f938d'
-    g.fillText('0', x + radius * 0.84, y + radius * 0.61)
-    g.fillText('−6', x + radius * 0.47, y + radius * 0.33)
-    g.fillText('−12', x + radius * 0.24, y + radius * 0.27)
+    g.textBaseline = 'bottom'
+    g.fillText('M +', x, y - radius - 1)
+    g.textBaseline = 'top'
+    g.fillText('M −', x, y + radius + 2)
+    g.textBaseline = 'middle'
+    g.textAlign = 'right'
+    g.fillText('L', x - trace - 4, y - trace - text * .4)
+    g.fillText('S−', x - radius - 5, y)
+    g.textAlign = 'left'
+    g.fillText('R', x + trace + 4, y - trace - text * .4)
+    g.fillText('S+', x + radius + 5, y)
     g.fillStyle = '#359988'
     g.fillRect(x - 1, y - 1, 2, 2)
   }
 
   draw(engine: AudioEngine, playing: boolean, dt: number) {
+    this.rmsLeft = this.rmsRight = 0
     const ctx = this.paint
     if (!ctx) return 0
     const width = this.canvas.clientWidth
@@ -114,6 +123,8 @@ export class StereoScope {
         if (i === 0) trail.moveTo(x, y)
         else trail.lineTo(x, y)
       }
+      this.rmsLeft = Math.sqrt(ll / l.length)
+      this.rmsRight = Math.sqrt(rr / r.length)
       if (ll * rr > 1e-12) {
         raw = clamp(lr / Math.sqrt(ll * rr), -1, 1)
         trail.strokeStyle = '#63ffcb98'

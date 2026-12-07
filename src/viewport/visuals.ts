@@ -6,6 +6,7 @@ import {
 import { clamp, type Room, type Vec3 } from '../acoustics/raytracer'
 import type { SurfaceMaterial } from '../acoustics/materials'
 import { MAX_EMITTERS } from '../studio/project'
+import { hologramWalls, radarFloor } from './hologram'
 
 function gridLine(attribute: BufferAttribute, index: number, x: number, z: number, endX: number, endZ: number) {
   attribute.setXYZ(index, x, 0.004, z)
@@ -14,11 +15,11 @@ function gridLine(attribute: BufferAttribute, index: number, x: number, z: numbe
 
 export class Architecture extends Group {
   private readonly solid = new BoxGeometry(1, 1, 1)
-  private readonly sides = new Mesh(this.solid, new MeshBasicMaterial({ transparent: true, depthWrite: false }))
+  private readonly sides = new Mesh(this.solid, hologramWalls())
   private readonly perimeter = new LineSegments(new EdgesGeometry(this.solid), new LineBasicMaterial({
-    color: 0x576c87, transparent: true, opacity: 0.64,
+    color: 0x6fd9e0, transparent: true, opacity: 0.6,
   }))
-  private readonly floor = new Mesh(new PlaneGeometry(1, 1), new MeshBasicMaterial({ color: 0x0d1626 }))
+  private readonly floor = new Mesh(new PlaneGeometry(1, 1), radarFloor())
   private readonly grid = new LineSegments(new BufferGeometry(), new ShaderMaterial({
     vertexShader: `
       attribute float major;
@@ -53,7 +54,6 @@ export class Architecture extends Group {
 
   constructor() {
     super()
-    this.sides.material.side = BackSide
     this.floor.rotation.x = -Math.PI / 2
     this.floor.position.y = -0.018
     this.brackets.geometry.setAttribute('position', this.bracketPositions)
@@ -70,10 +70,13 @@ export class Architecture extends Group {
     this.sides.scale.set(width, height, depth)
     this.perimeter.scale.copy(this.sides.scale)
     this.perimeter.position.y = this.sides.position.y = height / 2
-    this.sides.material.color.setHex(material.color)
-    this.sides.material.opacity = material.opacity * 0.82
+    const walls = this.sides.material.uniforms
+    walls.uTint.value.setHex(material.color)
+    walls.uOpacity.value = 0.05 + material.opacity * 0.5
+    walls.uSize.value.set(width, height, depth)
     this.floor.scale.set(width, depth, 1)
-    this.floor.material.color.setHex(0x0d1626).lerp(this.sides.material.color, 0.018)
+    this.floor.material.uniforms.uSize.value.set(width, depth)
+    this.floor.material.uniforms.uColor.value.setHex(0x38c6d0).lerp(walls.uTint.value, 0.25)
     const w = width / 2
     const d = depth / 2
     let corner = 0
@@ -115,6 +118,18 @@ export class Architecture extends Group {
     this.grid.geometry.setDrawRange(0, g)
     this.marks.geometry.setDrawRange(0, m)
     this.gridPositions.needsUpdate = this.markPositions.needsUpdate = true
+  }
+
+  /** Drives the wall scan, radar sweep and level glow; `time` stops advancing under reduced motion. */
+  animate(time: number, level: number, listenerX: number, listenerZ: number) {
+    const walls = this.sides.material.uniforms
+    walls.uTime.value = time
+    walls.uLevel.value = level
+    const floor = this.floor.material.uniforms
+    floor.uTime.value = time
+    floor.uLevel.value = level
+    floor.uCenter.value.set(listenerX, listenerZ)
+    this.perimeter.material.opacity = 0.5 + 0.25 * level
   }
 }
 
@@ -271,7 +286,7 @@ export function glowMaterial(color: string) {
       varying vec3 vView;
       void main() {
         float rim = pow(1.0 - abs(dot(normalize(vNormal), normalize(vView))), 2.2);
-        gl_FragColor = vec4(mix(uColor * 0.48, uColor * 1.5 + 0.13, rim), 1.0);
+        gl_FragColor = vec4(mix(uColor * 1.15 + 0.25, uColor * 2.4 + 0.2, rim), 1.0);
         #include <colorspace_fragment>
       }
     `,

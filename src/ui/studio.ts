@@ -5,28 +5,40 @@ import { NumericPill } from './controls/NumericPill'
 import { VOICE_METER_OFFSET, VOICE_PEAK_OFFSET } from '../audio/parameters'
 import { RotaryKnob } from './controls/RotaryKnob'
 import { SwitchBank } from './controls/SwitchBank'
-import { AudioEngine } from '../audio/engine'
-import { bounceWav } from '../audio/exporter'
+import { AUDIO_ACCEPT, AudioEngine } from '../audio/engine'
+import { bounceMp3, bounceWav, type ExportFormat } from '../audio/exporter'
 import { instruments, type Instrument } from '../audio/synthesizers'
-import { bandDecay, createDemo, createEmitter, emitterMotion, MAX_EMITTERS, positionEmitter, type Emitter } from '../studio/project'
+import { serializeSession, type PendingStem, type RestoredSession } from '../studio/session'
+import { clearSession, deleteFile, loadFile, saveSession, storeFile } from '../studio/storage'
+import { arrangementBars, bandDecay, createDemo, MASTER_DEFAULTS, createEmitter, emitterMotion, MAX_EMITTERS, positionEmitter, type Emitter, type Project, type Stem } from '../studio/project'
 import { AcousticScene, type CameraView } from '../viewport/AcousticScene'
 import { asDecibels, levelLabel, PeakBar, StereoScope } from './meters'
 import { Timeline } from './timeline'
+import { dialDefinitions } from './controls/dial-definitions'
+import { FrameStats, frameLabel } from './frame-stats'
+import { SpectrumAnalyser } from './spectrum'
+import { ballistics, vuMeter, vuPosition } from './vu'
 
 const viewModes = [['persp', 'PERSP'], ['top', 'TOP'], ['side', 'SIDE'], ['front', 'FRONT'], ['ears', 'EAR POV']] as const
 
-export function mountStudio(root: HTMLElement) {
-  const project = createDemo()
+const screw = '<i class="screw" aria-hidden="true"></i>'
+
+export function mountStudio(root: HTMLElement, restored?: RestoredSession, restoreFailed = false) {
+  const project = restored?.project ?? createDemo()
   root.innerHTML = `
-    <header class="transport" aria-label="Master transport and room">
-      <div class="chassis-badge"><span class="brand-mark" aria-hidden="true"></span><div><h1>AETHERSTAGE</h1><small>6-DOF ACOUSTIC ENGINE</small></div></div>
+    ${dialDefinitions}
+    <header class="transport metal" aria-label="Master transport and room">
+      <div class="chassis-badge">
+        <svg class="brand-mark" viewBox="0 0 28 25" aria-hidden="true"><path d="M2 22 14 3l12 19M7 22l7-11 7 11M9 18h10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"/></svg>
+        <h1>AETHERSTAGE</h1>
+      </div>
       <div class="transport-controls">
         <button class="play hw" data-el="play" aria-keyshortcuts="Space" title="Play or pause (Space)"><span class="play-icon" aria-hidden="true"></span><span data-el="play-text">PLAY</span></button>
         <button class="stop hw" data-el="stop" aria-label="Stop and reset" title="Stop and reset"><i aria-hidden="true"></i> STOP</button>
-        <button class="loop-switch hw" data-el="loop" aria-label="Loop playback" aria-pressed="true">LOOP</button>
+        <button class="loop-switch hw lit" data-el="loop" aria-label="Loop playback" aria-pressed="true">LOOP</button>
       </div>
       <div class="transport-digits">
-        <div data-el="tempo"></div>
+        <div data-el="tempo" title="Tempo. Songs play at their own speed at the BPM they were added at and speed up or slow down with it, pitch included, like a turntable."></div>
         <div class="digit time-digit"><small>BAR : BEAT : 16TH</small><output data-el="timecode">01:01:01</output></div>
         <div class="digit format-digit"><output data-el="rate">48.0 kHz</output><small>BINAURAL HRTF</small></div>
       </div>
@@ -36,108 +48,139 @@ export function mountStudio(root: HTMLElement) {
       </div>
       <div class="transport-end">
         <button class="pov-button hw" data-el="pov" aria-pressed="false" title="Listener POV (first-person ears)">EAR POV</button>
-        <button class="help-toggle hw" data-el="help-toggle" title="Keyboard shortcuts (H or ?)" aria-label="Keyboard shortcuts" aria-expanded="false">?</button>
-        <button class="export-button hw" data-el="export" title="Bounce 24-bit binaural WAV"><span data-el="export-text">BOUNCE</span><small>24-BIT WAV</small></button>
+        <div class="session-buttons">
+          <button class="new-button hw" data-el="new" title="Start a new project (clears the autosave)">NEW</button>
+          <button class="help-toggle hw" data-el="help-toggle" title="Keyboard shortcuts (H or ?)" aria-label="Keyboard shortcuts" aria-expanded="false">?</button>
+        </div>
+        <div class="export-format" data-el="export-format"></div>
+        <button class="export-button hw" data-el="export" title="Bounce the binaural mix to a file"><span data-el="export-text">BOUNCE</span><small data-el="export-detail">MP3 320K</small></button>
       </div>
     </header>
-    <div class="workspace">
-      <div class="work-grid">
-        <section class="panel rack" aria-label="Emitter rack">
-          <div class="panel-heading rail-heading"><h2>EMITTER CONSOLE <small data-el="count"></small></h2>
-            <details class="add-menu" data-el="add">
-              <summary aria-label="Add emitter" title="Add emitter">+</summary>
-              <div class="add-popover">
-                <span>Procedural synth</span>
-                ${Object.entries(instruments).map(([id, name]) => `<button type="button" data-instrument="${id}">${name}</button>`).join('')}
-                <hr>
-                <button type="button" data-el="load">Load audio file</button>
-                <button type="button" data-el="mic">Live microphone</button>
-              </div>
-            </details>
-          </div>
-          <div class="rack-list" data-el="rack"></div>
-          <section class="emitter-controls" data-el="settings">
-            <div class="selected-title"><i data-el="selected-dot"></i><h3 data-el="selected-name"></h3><button class="remove-button" data-el="remove" title="Remove selected emitter" aria-label="Remove selected emitter">×</button></div>
-            <div class="inspector-controls">
-              <div data-el="gain"></div><div data-el="speed"></div><div data-el="radius"></div><div data-el="doppler"></div><div data-el="reflect"></div>
+    <div class="work-grid">
+      <section class="panel rack metal" aria-label="Emitter rack">
+        <div class="panel-heading rail-heading"><h2>EMITTER CONSOLE <output data-el="count"></output></h2>
+          <details class="add-menu" data-el="add">
+            <summary aria-label="Add emitter" title="Add emitter">+</summary>
+            <div class="add-popover">
+              <span>Procedural synth</span>
+              ${Object.entries(instruments).map(([id, name]) => `<button type="button" data-instrument="${id}">${name}</button>`).join('')}
+              <hr>
+              <button type="button" data-el="load">Load audio file</button>
+              <button type="button" data-el="mic">Live microphone</button>
             </div>
-            <div data-el="path"></div>
-            <div class="coords" aria-label="Emitter coordinates in metres">
-              <div><span>X</span><div data-el="x"></div></div>
-              <div><span>Y</span><div data-el="y"></div></div>
-              <div><span>Z</span><div data-el="z"></div></div>
-            </div>
-            <div class="snap-bank"><button data-el="snap-center">CENTER</button><button data-el="snap-overhead">OVERHEAD</button></div>
-          </section>
-          <p class="empty-rack" data-el="empty" hidden>Add a synth, audio stem, or microphone to the room.</p>
-          <button class="import-zone" data-el="import"><strong>IMPORT STEMS</strong><small>WAV / MP3 / OGG / FLAC</small></button>
-        </section>
-        <div class="center-deck">
-          <section class="panel viewport-panel" aria-label="Acoustic viewport">
-            <div class="viewport" data-el="viewport">
-              <div class="camera-strip">
-                <div data-el="cameras"></div>
-                <button data-el="focus" title="Frame selected emitter (F)">FOCUS</button>
-                <div class="view-tools">
-                  <button data-el="rays" aria-pressed="true">RAYS</button>
-                  <button data-el="order" aria-pressed="false" title="Toggle second-order reflection visualization">1 BOUNCE</button>
-                  <button data-el="frame" aria-label="Frame room" title="Frame room">FIT</button>
-                </div>
-              </div>
-              <div class="viewport-info"><span data-el="view-mode">ACOUSTIC CHAMBER</span><small data-el="room-size"></small></div>
-              <div class="scene-axis" aria-label="Room axes"><span>X</span><span>Y</span><span>Z</span><i></i></div>
-              <div class="viewport-unavailable" data-el="webgl" hidden>WebGL 2 is unavailable. You can still play, mix, and export the scene.</div>
-              <div class="viewport-bottom"><span><i></i> Reflection paths</span><span data-el="view-help">Drag to orbit · Shift + drag objects to elevate</span></div>
-              <div class="drop-overlay" data-el="drop" hidden><b>Drop to place emitter</b><span>The sound source will appear at this point.</span></div>
-            </div>
-          </section>
-
+          </details>
         </div>
-        <aside class="panel mastering" aria-label="Mastering and acoustic telemetry">
-          <div class="panel-heading rail-heading"><h2>MASTER BUS</h2><span class="stereo-tag">L / R</span></div>
-          <section class="meter-section stereo-section">
-            <div class="instrument-title"><h3>STEREO FIELD</h3><span>M/S</span></div>
-            <canvas data-el="scope" aria-label="Stereo goniometer"></canvas>
-            <div class="meter-label"><span>PHASE CORRELATION</span><output data-el="correlation">0.00</output></div>
-            <div class="phase-bar"><i data-el="phase"></i></div><div class="scale"><span>−1.0</span><span>0</span><span>+1.0</span></div>
-          </section>
-          <section class="meter-section levels">
-            <div class="instrument-title"><h3>MASTER LEVEL</h3><span>dBTP / LUFS</span></div>
-            <div class="level-instrument">
-              <div class="stereo-peak" aria-label="Ballistic stereo true peak meters">
-                <div class="peak-scale" aria-hidden="true"><span>0</span><span>−6</span><span>−12</span><span>−24</span><span>−36</span><span>−48</span><span>−60</span></div>
-                <div class="peak-column"><div data-el="peak-left" class="peak-bar"></div><small>L</small></div>
-                <div class="peak-column"><div data-el="peak-right" class="peak-bar"></div><small>R</small></div>
-              </div>
-              <div class="master-digits">
-                <div><span>MOMENTARY</span><output data-el="momentary">−∞</output></div>
-                <div><span>SHORT-TERM</span><output data-el="short">−∞</output></div>
-                <div><span>TRUE PEAK</span><output data-el="true-peak">−∞</output></div>
+        <div class="rack-list" data-el="rack"></div>
+        <p class="empty-rack" data-el="empty" hidden>Add a synth, audio stem, or microphone to the room.</p>
+        <button class="import-zone" data-el="import"><strong>IMPORT STEMS</strong><small>MP3 · WAV · FLAC · M4A · OGG</small></button>
+        ${screw}
+      </section>
+      <section class="panel viewport-panel" aria-label="Acoustic viewport">
+        ${screw.repeat(4)}
+        <div class="viewport" data-el="viewport">
+          <div class="viewport-hud">
+            <div class="camera-strip">
+              <div data-el="cameras"></div>
+              <button data-el="focus" title="Frame selected emitter (F)">FOCUS</button>
+              <div class="view-tools">
+                <button class="lit" data-el="rays" aria-pressed="true">RAYS</button>
+                <button data-el="order" aria-pressed="false" title="Toggle second-order reflection visualization">1 BOUNCE</button>
+                <button class="lit" data-el="glow" aria-pressed="true" title="Bloom glow on the room and sources. Turn off for smoother frames on slower graphics.">GLOW</button>
+                <button data-el="frame" aria-label="Frame room" title="Frame room">FIT</button>
               </div>
             </div>
-          </section>
-          <section class="meter-section acoustics">
-            <div class="instrument-title"><h3>ACOUSTIC ENGINE</h3></div>
-            <div class="meter-label"><span>REFLECTION RAYS</span><output class="amber" data-el="reflections">24</output></div>
-            <div class="meter-label"><span>WORKLET LOAD</span><output data-el="load-value">0.0%</output></div>
-            <div class="load-track"><i data-el="load-meter"></i></div>
-          </section>
-          <section class="meter-section absorption">
-            <div class="instrument-title"><h3>WALL ABSORPTION</h3><span>RT60</span></div>
+            <div class="viewport-info"><h2 data-el="view-mode">ACOUSTIC CHAMBER</h2><output data-el="room-size"></output></div>
+          </div>
+          <div class="scene-axis" aria-label="Room axes"><svg viewBox="0 0 58 55" aria-hidden="true">
+            <path d="M25 36H43 M25 36V16 M25 36L13 44" fill="none" stroke="#92c8c7" stroke-width="1.5"/>
+            <circle cx="25" cy="36" r="2" fill="#b8e5e5"/><text x="47" y="41">X</text><text x="21" y="13">Y</text><text x="4" y="55">Z</text>
+          </svg></div>
+          <div class="viewport-unavailable" data-el="webgl" role="status" hidden>WebGL 2 is unavailable. You can still play, mix, and export the scene.</div>
+          <div class="viewport-hint"><span data-el="view-help">Drag to orbit · Shift + drag objects to elevate</span></div>
+          <div class="drop-overlay" data-el="drop" hidden><b>Drop to place emitter</b><span>The sound source will appear at this point.</span></div>
+          <div class="spectrum-frame"><canvas data-el="spectrum" aria-label="Frequency spectrum analyser"></canvas></div>
+        </div>
+        <section class="acoustics" aria-label="Acoustic engine">
+          <h3>ACOUSTIC ENGINE</h3>
+          <div class="meter-label"><span>REFLECTION RAYS</span><output class="amber" data-el="reflections">24</output></div>
+          <div class="meter-label"><span>WORKLET LOAD</span><output data-el="load-value">0.0%</output></div>
+          <div class="load-track" aria-hidden="true"><i data-el="load-meter"></i></div>
+          <div class="meter-label" title="Frames per second and average main-thread draw time. Budget: 60 fps and under 12 ms."><span>FRAME TIME</span><output data-el="frame-time">—</output></div>
+          <div class="bands">
+            <span class="band-heading">BAND</span><span class="band-heading">ABSORB</span><span class="band-heading">RT60</span>
             ${[['low', '125 Hz'], ['mid', '1 kHz'], ['high', '8 kHz']].map(([id, band]) => `
-              <div class="band-row"><span>${band}</span><div class="band-track"><i data-el="${id}-bar"></i></div>
-                <output data-el="${id}-abs"></output><output data-el="${id}"></output></div>`).join('')}
-          </section>
-        </aside>
-      </div>
-      <section class="panel timeline" aria-label="Arrangement" data-el="timeline"></section>
-      <footer class="status-line">
-        <span data-el="status" role="status"><i></i> Ready to play</span>
-        <span data-el="mode">Binaural stereo</span>
-      </footer>
+              <span>${band}</span><output data-el="${id}-abs"></output><output data-el="${id}"></output>
+              <div class="band-track" aria-hidden="true"><i data-el="${id}-bar"></i></div>`).join('')}
+          </div>
+        </section>
+      </section>
+      <aside class="panel mastering metal" aria-label="Mastering and acoustic telemetry">
+        <div class="panel-heading rail-heading"><h2>MASTER BUS</h2><span class="stereo-tag">L / R</span></div>
+        <div class="master-knobs" role="group" aria-label="Master output and tone">
+          <div data-el="master-output" title="Master volume for playback and exports (the limiter keeps peaks below -1 dBFS)"></div>
+          <div data-el="master-bass" title="Low shelf at 105 Hz"></div>
+          <div data-el="master-treble" title="High shelf at 7.5 kHz"></div>
+        </div>
+        <div class="vu-pair">
+          <div class="vu-housing"><canvas class="vu-left" data-el="vu-left" aria-label="Left VU needle meter"></canvas></div>
+          <div class="vu-housing"><canvas class="vu-right" data-el="vu-right" aria-label="Right VU needle meter"></canvas></div>
+        </div>
+        <section class="level-instrument" aria-label="Master level">
+          <div class="stereo-peak" aria-label="Ballistic stereo true peak meters">
+            <div class="peak-scale" aria-hidden="true"><span>0</span><span>−6</span><span>−12</span><span>−24</span><span>−36</span><span>−60</span></div>
+            <div class="peak-column"><div data-el="peak-left" class="peak-bar"></div><small>L</small></div>
+            <div class="peak-column"><div data-el="peak-right" class="peak-bar"></div><small>R</small></div>
+          </div>
+          <div class="master-digits">
+            <div><span>MOMENTARY</span><output data-el="momentary">−∞</output><span class="unit">LUFS</span></div>
+            <div><span>SHORT-TERM</span><output data-el="short">−∞</output><span class="unit">LUFS</span></div>
+            <div><span>TRUE PEAK</span><output data-el="true-peak">−∞</output><span class="unit">dBTP</span></div>
+          </div>
+        </section>
+        <section class="scope-instrument">
+          <div class="instrument-title"><h3>GONIOMETER</h3><span>M / S</span></div>
+          <div class="scope-well"><canvas class="scope" data-el="scope" aria-label="Stereo goniometer"></canvas></div>
+          <div class="meter-label"><span>PHASE CORRELATION</span><output data-el="correlation">0.00</output></div>
+          <div class="phase-bar"><i data-el="phase"></i></div>
+          <div class="phase-scale"><span>−1.0</span><span>0</span><span>+1.0</span></div>
+        </section>
+      </aside>
     </div>
-    <input data-el="file" type="file" accept=".wav,.mp3,.ogg,.flac" multiple hidden>
-    <div class="key-sheet" data-el="help" aria-label="Keyboard shortcuts" hidden>
+    <div class="bottom-deck">
+      <section class="panel emitter-controls metal" aria-label="Selected emitter" data-el="settings">
+        <div class="selected-title">
+          <i data-el="selected-dot" aria-hidden="true"></i><span>SELECTED EMITTER</span><h2 data-el="selected-name"></h2>
+          <button class="remove-button" data-el="remove" title="Remove selected emitter" aria-label="Remove selected emitter">×</button>
+        </div>
+        <div class="inspector-controls">
+          <div data-el="gain"></div><div data-el="speed"></div><div data-el="radius"></div><div data-el="doppler"></div><div data-el="reflect"></div>
+        </div>
+        <div class="deck-tools">
+          <div data-el="path"></div>
+          <div class="coords" aria-label="Emitter coordinates in metres">
+            <div><span>X</span><div data-el="x"></div></div>
+            <div><span>Y</span><div data-el="y"></div></div>
+            <div><span>Z</span><div data-el="z"></div></div>
+          </div>
+          <div class="snap-bank"><button data-el="snap-center">CENTER</button><button data-el="snap-overhead">OVERHEAD</button></div>
+        </div>
+      </section>
+      <p class="panel emitter-controls metal empty-deck" data-el="empty-deck" hidden>Select or add an emitter to edit it.</p>
+      <section class="panel timeline metal" aria-label="Arrangement" data-el="timeline"></section>
+      <section class="panel tone-panel metal" aria-label="Binaural beat generator" data-el="tone">
+        <div class="panel-heading tone-heading"><h2>BINAURAL BEATS</h2>
+          <button class="lit" data-el="tone-enabled" aria-pressed="false" title="Mix a binaural beat into the headphone output">ON</button></div>
+        <div data-el="tone-preset"></div>
+        <div class="tone-knobs"><div data-el="tone-beat"></div><div data-el="tone-carrier"></div><div data-el="tone-level"></div></div>
+        <output class="tone-readout" data-el="tone-readout"></output>
+      </section>
+    </div>
+    <footer class="status-line">
+      <span data-el="status" role="status"><i></i> Ready to play</span>
+      <span data-el="mode">Binaural stereo</span>
+    </footer>
+    <input data-el="file" type="file" accept="${AUDIO_ACCEPT}" multiple hidden>
+    <section class="key-sheet" data-el="help" aria-label="Keyboard shortcuts" hidden>
       <header><b>KEYBOARD SHORTCUTS</b><button data-el="help-close" aria-label="Close keyboard shortcuts">×</button></header>
       <dl>
         <dt>Play / Pause</dt><dd><kbd>Space</kbd></dd>
@@ -150,7 +193,8 @@ export function mountStudio(root: HTMLElement) {
         <dt>Elevate / roll listener</dt><dd><kbd>Q</kbd> / <kbd>E</kbd> · <kbd>Z</kbd> / <kbd>C</kbd></dd>
         <dt>Toggle this sheet</dt><dd><kbd>H</kbd> / <kbd>?</kbd></dd>
       </dl>
-    </div>
+      <p class="credits">MP3 export uses LAME via @breezystack/lamejs, licensed LGPL-3.0; source at github.com/shijinyu/lamejs. See THIRD_PARTY_NOTICES.md.</p>
+    </section>
     <div class="toast" data-el="toast" role="status" hidden></div>`
 
   function element<T extends HTMLElement = HTMLElement>(name: string): T {
@@ -169,6 +213,10 @@ export function mountStudio(root: HTMLElement) {
   const scopePhase = element('phase')
   const meterL = new PeakBar(element('peak-left'))
   const meterR = new PeakBar(element('peak-right'))
+  const vuLeft = vuMeter(element<HTMLCanvasElement>('vu-left'), 'L')
+  const vuRight = vuMeter(element<HTMLCanvasElement>('vu-right'), 'R')
+  const needles = { left: 0, right: 0, drawnLeft: -1, drawnRight: -1 }
+  const spectrum = new SpectrumAnalyser(element<HTMLCanvasElement>('spectrum'))
   const abort = new AbortController()
   const signal = abort.signal
   let toastTimer = 0
@@ -187,18 +235,21 @@ export function mountStudio(root: HTMLElement) {
     renderRack()
     syncTransport()
   })
+  // The length the user chose; stems may lengthen the arrangement beyond it, never shorten it below.
+  let userBars = restored?.userBars ?? project.bars
   const timeline = new Timeline(element('timeline'), project, seek, select, bars => {
+    userBars = bars
     project.bars = bars
     timeline.refresh()
     syncAudio(true)
   })
   const activeTrack = () => project.emitters.find(emitter => emitter.slot === selectedSlot)
   const trackKnobs = ([
-    ['gain', 'GAIN', -48, 12, 0.1, 0, 'var(--cyan)', ' dB'],
-    ['speed', 'SPEED', 0.1, 4, 0.01, 1, 'var(--violet)', '×'],
-    ['radius', 'RADIUS', 0.5, 8, 0.01, 2, 'var(--violet)', ' m'],
-    ['doppler', 'DOPPLER', 0, 150, 1, 100, 'var(--cyan)', '%'],
-    ['reflect', 'REFLECT', 0, 100, 1, 100, 'var(--amber)', '%'],
+    ['gain', 'GAIN', -48, 12, 0.1, 0, 'var(--accent)', ' dB'],
+    ['speed', 'SPEED', 0.1, 4, 0.01, 1, 'var(--accent)', '×'],
+    ['radius', 'RADIUS', 0.5, 8, 0.01, 2, 'var(--accent)', ' m'],
+    ['doppler', 'DOPPLER', 0, 150, 1, 100, 'var(--accent)', '%'],
+    ['reflect', 'REFLECT', 0, 100, 1, 100, 'var(--accent)', '%'],
   ] as const).map(([key, label, min, max, step, initial, color, unit]) => [key, new RotaryKnob(element(key), {
     label, min, max, step, initial, color,
     display: value => `${value.toFixed(key === 'speed' || key === 'radius' ? 2 : key === 'gain' ? 1 : 0)}${unit}`,
@@ -266,7 +317,9 @@ export function mountStudio(root: HTMLElement) {
   const readouts = {
     reflections: element('reflections'), moment: element('momentary'), short: element('short'),
     load: element('load-value'), loadBar: element('load-meter'), truePeak: element('true-peak'), time: element('timecode'),
+    frame: element('frame-time'),
   }
+  const frameStats = new FrameStats()
 
   try {
     scene = new AcousticScene(viewport, project, {
@@ -280,10 +333,93 @@ export function mountStudio(root: HTMLElement) {
     element<HTMLButtonElement>('rays').disabled = true
     element<HTMLButtonElement>('order').disabled = true
     element<HTMLButtonElement>('frame').disabled = true
+    element<HTMLButtonElement>('glow').disabled = true
     element<HTMLButtonElement>('focus').disabled = true
     cameraBank.disable()
     console.info('AetherStage viewport unavailable', error)
   }
+
+  // Master output and tone, remembered between visits.
+  const savedMaster = (() => {
+    try { return { ...MASTER_DEFAULTS, ...JSON.parse(localStorage.getItem('aetherstage.master') ?? '{}') } } catch { return { ...MASTER_DEFAULTS } }
+  })()
+  const master: NonNullable<Project['master']> = project.master = {
+    output: Math.round(clamp(Number(savedMaster.output) || 0, -24, 12)),
+    bass: Math.round(clamp(Number(savedMaster.bass) || 0, -6, 12)),
+    treble: Math.round(clamp(Number(savedMaster.treble) || 0, -6, 9)),
+  }
+  const masterKnob = (key: keyof typeof master, label: string, min: number, max: number) => new RotaryKnob(element(`master-${key}`), {
+    label, min, max, step: 1, initial: master[key], compact: true,
+    display: value => `${value > 0 ? '+' : value < 0 ? '−' : ''}${Math.abs(value).toFixed(0)}`,
+    onChange: value => {
+      master[key] = value
+      localStorage.setItem('aetherstage.master', JSON.stringify(master))
+      syncAudio(true)
+    },
+  })
+  masterKnob('output', 'OUT', -24, 12)
+  masterKnob('bass', 'BASS', -6, 12)
+  masterKnob('treble', 'TREB', -6, 9)
+
+  // Binaural beat generator: a pure tone at the carrier in the left ear and carrier + beat in the right.
+  type BeatPreset = '2' | '6' | '10' | '18' | '40'
+  const tone: NonNullable<Project['tone']> = project.tone ?? { enabled: false, carrier: 200, difference: 10, level: 10 ** (-32 / 20) }
+  project.tone = tone
+  const toneButton = element<HTMLButtonElement>('tone-enabled')
+  const syncTone = () => {
+    toneButton.setAttribute('aria-pressed', String(tone.enabled))
+    tonePresets.set(String(tone.difference) as BeatPreset)
+    element('tone-readout').textContent = `L ${tone.carrier.toFixed(0)} Hz · R ${(tone.carrier + tone.difference).toFixed(1)} Hz · ${(20 * Math.log10(tone.level)).toFixed(0)} dB`
+    syncAudio(true)
+  }
+  const tonePresets = new SwitchBank<BeatPreset>(element('tone-preset'), [
+    ['2', 'δ 2'], ['6', 'θ 6'], ['10', 'α 10'], ['18', 'β 18'], ['40', 'γ 40'],
+  ], 'Beat frequency preset in hertz', value => {
+    tone.difference = Number(value)
+    toneKnobs.beat.set(tone.difference)
+    syncTone()
+  })
+  const toneKnobs = {
+    beat: new RotaryKnob(element('tone-beat'), {
+      label: 'BEAT', min: 0.5, max: 40, step: 0.1, initial: tone.difference, compact: true,
+      display: value => value.toFixed(1),
+      onChange: value => { tone.difference = value; syncTone() },
+    }),
+    carrier: new RotaryKnob(element('tone-carrier'), {
+      label: 'CARRIER', min: 60, max: 1000, step: 1, initial: tone.carrier, compact: true,
+      display: value => value.toFixed(0),
+      onChange: value => { tone.carrier = value; syncTone() },
+    }),
+    level: new RotaryKnob(element('tone-level'), {
+      label: 'LEVEL', min: -60, max: -12, step: 0.5, initial: Math.round(40 * Math.log10(tone.level)) / 2, compact: true,
+      display: value => value.toFixed(1),
+      onChange: value => { tone.level = 10 ** (value / 20); syncTone() },
+    }),
+  }
+  toneButton.addEventListener('click', () => {
+    tone.enabled = !tone.enabled
+    if (tone.enabled) showToast('Binaural beats need headphones: each ear hears a different tone.')
+    syncTone()
+  }, { signal })
+
+  // At the smallest layouts the acoustic card moves from under the window into the right rail (see studio.css).
+  const acousticCard = root.querySelector<HTMLElement>('.acoustics')!
+  const cardHome = acousticCard.parentElement!
+  const smallLayout = matchMedia('(max-width: 1500px), (max-height: 800px)')
+  const placeCard = () => {
+    if (smallLayout.matches) root.querySelector('.mastering')!.append(acousticCard)
+    else cardHome.append(acousticCard)
+  }
+  smallLayout.addEventListener('change', placeCard, { signal })
+  placeCard()
+
+  // Keep 3D labels clear of the full-width bands overlaid on the window: the camera strip and the spectrum.
+  const cameraStrip = viewport.querySelector<HTMLElement>('.camera-strip')!
+  const spectrumFrame = viewport.querySelector<HTMLElement>('.spectrum-frame')!
+  const hud = cameraStrip.parentElement!
+  const labelInsets = new ResizeObserver(() => scene?.setLabelInsets(hud.offsetTop + cameraStrip.offsetHeight + 6, spectrumFrame.offsetHeight + 4))
+  labelInsets.observe(cameraStrip)
+  labelInsets.observe(viewport)
 
   function showToast(message: string) {
     clearTimeout(toastTimer)
@@ -396,7 +532,7 @@ export function mountStudio(root: HTMLElement) {
           <button data-mix="mute" type="button" aria-label="Mute" title="Mute">M</button>
           <button data-mix="solo" type="button" aria-label="Solo" title="Solo">S</button>
         </div>
-        <span class="track-grip" draggable="true" aria-hidden="true" title="Drag to reorder">⠿</span>`
+        <span class="track-grip" draggable="true" aria-hidden="true" title="Drag to reorder"></span>`
       channelMeters.set(emitter.slot, {
         fill: row.querySelector('.channel-meter i')!, peak: row.querySelector('.channel-meter b')!, level: 0, hold: 0,
       })
@@ -419,9 +555,12 @@ export function mountStudio(root: HTMLElement) {
     const emitter = activeTrack()
     gear.hidden = !emitter
     element('empty').hidden = project.emitters.length > 0
+    element('empty-deck').hidden = !!emitter
     if (!emitter) return
     element('selected-name').textContent = emitter.name
     element('selected-dot').style.background = emitter.color
+    // The selected source's colour runs through the knob rings, the window edge and the deck.
+    root.style.setProperty('--source-color', emitter.color)
     pathBank.set(emitter.path)
     for (const [key, knob] of trackKnobs) {
       const value = emitter[key]
@@ -456,19 +595,41 @@ export function mountStudio(root: HTMLElement) {
     for (const file of files) {
       try {
         if (project.emitters.length >= MAX_EMITTERS) throw new Error(`The room supports up to ${MAX_EMITTERS} emitters.`)
-        const stem = await engine.decode(file)
+        const stem = { ...await engine.decode(file), bpm: project.bpm }
         if (disposed) return
         const emitter = createEmitter(project, file.name.replace(/\.[^.]+$/, ''), { kind: 'stem', stem })
+        // Songs arrive already mixed and mastered: start them at unity rather than the synth level.
+        emitter.gain = 1
         if (point) emitter.center = contain({ ...point, x: point.x + 0.24 * loaded }, project.room)
         engine.installStem(emitter.slot, stem)
         insert(emitter)
+        // Stored after insert so any autosave from here on references it (saves prune unreferenced files).
+        const id = crypto.randomUUID()
+        fileIds.set(stem, id)
+        void storeFile(id, file).catch(error => showToast(error instanceof DOMException && error.name === 'QuotaExceededError'
+          ? `“${file.name}” plays, but there is no disk space to keep it for next time.`
+          : `“${file.name}” plays, but could not be saved for next time.`))
         loaded++
       } catch (error) {
         errors.push(error instanceof Error ? error.message : `Could not load ${file.name}.`)
       }
     }
+    const bars = project.bars
+    if (loaded && fitStems()) {
+      timeline.refresh()
+      syncAudio(true)
+    }
+    const fitted = project.bars > bars ? ` Arrangement extended to ${project.bars} bars to play it in full.` : ''
     if (errors.length) showToast(errors.join(' '))
-    else if (loaded) showToast(loaded === 1 ? 'Audio stem added to the room.' : `${loaded} audio stems added to the room.`)
+    else if (loaded) showToast((loaded === 1 ? 'Audio stem added to the room.' : `${loaded} audio stems added to the room.`) + fitted)
+  }
+
+  /** Sizes the arrangement to the user's length or the longest stem, whichever is longer; returns whether it changed. */
+  function fitStems() {
+    const bars = arrangementBars(project, userBars)
+    if (bars === project.bars) return false
+    project.bars = bars
+    return true
   }
 
   async function addMic() {
@@ -490,17 +651,27 @@ export function mountStudio(root: HTMLElement) {
   }
 
   function removeEmitter(emitter: Emitter) {
+    const file = emitter.source.kind === 'stem' ? fileIds.get(emitter.source.stem) : undefined
+    if (file) void deleteFile(file).catch(() => undefined)
     engine.remove(emitter.slot)
     project.emitters = project.emitters.filter(track => track !== emitter)
     if (selectedSlot === emitter.slot) selectedSlot = project.emitters[0]?.slot ?? -1
+    if (fitStems()) timeline.refresh()
     renderRack()
     syncAudio(true)
   }
 
+  /** File name from the first stem (or "mix"), safe for every OS. */
+  function exportName(format: ExportFormat) {
+    const stem = project.emitters.find(emitter => emitter.source.kind === 'stem')?.name ?? 'mix'
+    const slug = stem.normalize('NFKD').replace(/[^\w-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'mix'
+    return `AetherStage-${slug}-binaural.${format === 'mp3' ? 'mp3' : 'wav'}`
+  }
+
   async function exportMix() {
     if (exporting) return
-    if (!project.emitters.some(emitter => emitter.source.kind !== 'mic')) {
-      showToast('Add a synth or audio stem to export.')
+    if (!project.emitters.some(emitter => emitter.source.kind !== 'mic') && !project.tone?.enabled) {
+      showToast('Add a synth or audio stem, or turn on binaural beats, to export.')
       return
     }
     exporting = true
@@ -508,26 +679,34 @@ export function mountStudio(root: HTMLElement) {
     const title = element('export-text')
     button.disabled = true
     button.setAttribute('aria-busy', 'true')
-    if (project.emitters.some(emitter => emitter.source.kind === 'mic')) showToast('The WAV bounce includes synths and stems. Live microphone input is omitted.')
+    if (project.emitters.some(emitter => emitter.source.kind === 'mic')) showToast('The bounce includes synths and stems. Live microphone input is omitted.')
+    const format = exportFormat
     try {
-      const wav = await bounceWav(project, fraction => {
+      const bounce = format === 'mp3' ? bounceMp3 : bounceWav
+      const file = await bounce(project, fraction => {
         const percent = Math.round(fraction * 100)
-        title.textContent = `Rendering ${percent}%`
+        // Only the percentage goes on the key so the header never reflows mid-render; the full phrase is the accessible name.
+        title.textContent = `${percent}%`
+        button.setAttribute('aria-label', `Rendering ${percent}%`)
         button.style.setProperty('--progress', `${percent}%`)
       })
       if (disposed) return
-      const url = URL.createObjectURL(wav)
+      const url = URL.createObjectURL(file)
       const link = document.createElement('a')
       link.href = url
-      link.download = 'AetherStage-binaural-24bit.wav'
+      link.download = exportName(format)
       link.click()
       window.setTimeout(() => URL.revokeObjectURL(url), 60_000)
-      showToast('Binaural WAV exported at 24-bit / 48 kHz.')
+      const megabytes = (file.size / 1_048_576).toFixed(1)
+      showToast(format === 'mp3'
+        ? `Binaural MP3 exported (320 kbps, ${megabytes} MB). Listen on headphones to hear the 3D placement.`
+        : `Binaural WAV exported at 24-bit / 48 kHz (${megabytes} MB).`)
     } catch (error) {
-      showToast(error instanceof Error ? error.message : 'The WAV export failed.')
+      showToast(error instanceof Error ? error.message : 'The export failed.')
     } finally {
       button.style.removeProperty('--progress')
       button.removeAttribute('aria-busy')
+      button.removeAttribute('aria-label')
       title.textContent = 'BOUNCE'
       button.disabled = false
       exporting = false
@@ -576,7 +755,24 @@ export function mountStudio(root: HTMLElement) {
     button.textContent = scene.secondOrder ? '2 BOUNCES' : '1 BOUNCE'
   }, { signal })
   element('frame').addEventListener('click', () => scene?.resetCamera(), { signal })
+  const glow = element<HTMLButtonElement>('glow')
+  const setGlow = (on: boolean) => {
+    scene?.setQuality(on ? 'high' : 'performance')
+    glow.setAttribute('aria-pressed', String(on))
+    localStorage.setItem('aetherstage.glow', on ? 'on' : 'off')
+  }
+  glow.addEventListener('click', () => setGlow(glow.getAttribute('aria-pressed') !== 'true'), { signal })
+  setGlow(localStorage.getItem('aetherstage.glow') !== 'off')
   element('export').addEventListener('click', exportMix, { signal })
+  let exportFormat: ExportFormat = localStorage.getItem('aetherstage.export') === 'wav' ? 'wav' : 'mp3'
+  const formatBank = new SwitchBank<ExportFormat>(element('export-format'), [['mp3', 'MP3'], ['wav', 'WAV']], 'Export format', value => {
+    exportFormat = value
+    formatBank.set(value)
+    localStorage.setItem('aetherstage.export', value)
+    element('export-detail').textContent = value === 'mp3' ? 'MP3 320K' : '24-BIT WAV'
+  })
+  formatBank.set(exportFormat)
+  element('export-detail').textContent = exportFormat === 'mp3' ? 'MP3 320K' : '24-BIT WAV'
   rack.addEventListener('click', event => {
     const button = (event.target as HTMLElement).closest<HTMLButtonElement>('button')
     const row = button?.closest<HTMLElement>('.emitter-row')
@@ -751,6 +947,7 @@ export function mountStudio(root: HTMLElement) {
   }, { signal })
 
   function draw(now: number) {
+    const workStart = performance.now()
     const data = engine.read(project)
     if (data.ended && project.playing) {
       project.playing = false
@@ -780,9 +977,16 @@ export function mountStudio(root: HTMLElement) {
       meter.peak.style.bottom = `${100 * scale(meter.hold)}%`
       meter.peak.style.opacity = meter.hold > 0.002 ? '1' : '0'
     }
+    const frameInterval = previousFrame ? now - previousFrame : Infinity
     const dt = previousFrame ? clamp((now - previousFrame) * 0.001, 0, 0.1) : 1 / 60
     previousFrame = now
     const correlation = scope.draw(engine, project.playing, dt)
+    // VU needles integrate the goniometer's per-block RMS; when stopped the RMS is 0 and they fall to rest.
+    needles.left = ballistics(needles.left, vuPosition(scope.rmsLeft), dt)
+    needles.right = ballistics(needles.right, vuPosition(scope.rmsRight), dt)
+    if (Math.abs(needles.left - needles.drawnLeft) > 1e-4) vuLeft(needles.drawnLeft = needles.left, 1)
+    if (Math.abs(needles.right - needles.drawnRight) > 1e-4) vuRight(needles.drawnRight = needles.right, 1)
+    spectrum.draw(engine, project.playing, dt)
     const hold = Math.max(meterL.draw(asDecibels(data.truePeakL), now, dt), meterR.draw(asDecibels(data.truePeakR), now, dt))
     scopePhase.style.left = `${50 + correlation * 50}%`
     scopePhase.classList.toggle('out-of-phase', correlation < -0.2)
@@ -797,22 +1001,91 @@ export function mountStudio(root: HTMLElement) {
       readouts.load.textContent = `${data.estimated && project.playing ? '~' : ''}${data.load.toFixed(1)}%`
       readouts.load.title = data.estimated ? 'Estimated from active voices and a local DSP benchmark' : 'Measured inside the audio worklet'
       readouts.loadBar.style.width = `${data.load}%`
+      readouts.frame.textContent = frameLabel(frameStats.summary())
       lastMeterTime = now
     }
+    // A gap over 250 ms means the tab was hidden; it is not a stutter worth reporting.
+    if (frameInterval > 250) frameStats.reset()
+    else frameStats.record(frameInterval, performance.now() - workStart)
     frame = requestAnimationFrame(draw)
   }
+
+  // Autosave: the arrangement as JSON plus each song's original file, all in IndexedDB on this machine.
+  const fileIds = new WeakMap<Stem, string>()
+  let restoring = !!restored?.stems.length
+  let savedJson = ''
+  let saveWarned = false
+  function autosave() {
+    if (restoring || disposed) return
+    const session = serializeSession(project, userBars, stem => fileIds.get(stem))
+    const json = JSON.stringify(session)
+    if (json === savedJson) return
+    savedJson = json
+    saveSession(json).catch(() => {
+      savedJson = ''
+      if (!saveWarned) showToast('This project could not be saved in the browser; it will not survive a reload.')
+      saveWarned = true
+    })
+  }
+  const saveTimer = window.setInterval(autosave, 2000)
+  document.addEventListener('visibilitychange', () => { if (document.hidden) autosave() }, { signal })
+
+  async function restoreStems(stems: PendingStem[]) {
+    const missing: string[] = []
+    for (const { emitter, file, bpm } of stems) {
+      try {
+        const blob = await loadFile(file)
+        if (!blob) throw new Error('missing')
+        const stem: Stem = { ...await engine.decode(blob instanceof File ? blob : new File([blob], `${emitter.name}.wav`, { type: blob.type })), bpm }
+        if (disposed) return
+        fileIds.set(stem, file)
+        emitter.source = { kind: 'stem', stem }
+        // A synth added while songs were loading may have taken this slot.
+        if (project.emitters.some(other => other.slot === emitter.slot)) {
+          if (project.emitters.length >= MAX_EMITTERS) throw new Error('full')
+          emitter.slot = createEmitter(project, emitter.name, emitter.source).slot
+        }
+        engine.installStem(emitter.slot, stem)
+        project.emitters.push(emitter)
+        renderRack()
+      } catch {
+        missing.push(emitter.name)
+      }
+    }
+    restoring = false
+    // Songs joined as they decoded; put every track back in its saved order (anything added meanwhile goes last).
+    const rank = (emitter: Emitter) => { const i = restored!.order.indexOf(emitter); return i < 0 ? Infinity : i }
+    project.emitters.sort((a, b) => rank(a) - rank(b))
+    fitStems()
+    renderRack()
+    timeline.refresh()
+    syncAudio(true)
+    if (missing.length) showToast(`Could not restore ${missing.length === 1 ? `“${missing[0]}”` : `${missing.length} songs`}; the rest of the project is back.`)
+  }
+
+  element('new').addEventListener('click', () => {
+    if (!confirm('Start a new project? The current arrangement and its saved songs will be removed from this browser.')) return
+    window.clearInterval(saveTimer)
+    restoring = true
+    void clearSession().catch(() => undefined).then(() => location.reload())
+  }, { signal })
 
   syncRoom()
   renderRack()
   syncTransport()
+  syncTone()
   frame = requestAnimationFrame(draw)
+  if (restored?.stems.length) void restoreStems(restored.stems)
+  if (restoreFailed) showToast('The saved project could not be read, so the demo room was loaded instead.')
 
   return () => {
     disposed = true
     abort.abort()
     clearTimeout(toastTimer)
+    window.clearInterval(saveTimer)
     cancelAnimationFrame(frame)
     timeline.dispose()
+    labelInsets.disconnect()
     scene?.dispose()
     void engine.dispose()
   }
