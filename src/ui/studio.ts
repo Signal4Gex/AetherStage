@@ -3,7 +3,7 @@ import { clamp, contain, type Room, type Vec3 } from '../acoustics/raytracer'
 import type { TrajectoryId } from '../acoustics/trajectories'
 import { NumericPill } from './controls/NumericPill'
 import { VOICE_METER_OFFSET, VOICE_PEAK_OFFSET } from '../audio/parameters'
-import { RotaryKnob } from './controls/RotaryKnob'
+import { RotaryKnob, type KnobOptions } from './controls/RotaryKnob'
 import { SwitchBank } from './controls/SwitchBank'
 import { AUDIO_ACCEPT, AudioEngine } from '../audio/engine'
 import { bounceMp3, bounceWav, type ExportFormat } from '../audio/exporter'
@@ -13,6 +13,7 @@ import { clearSession, deleteFile, loadFile, saveSession, storeFile } from '../s
 import { arrangementBars, bandDecay, createDemo, MASTER_DEFAULTS, createEmitter, emitterMotion, MAX_EMITTERS, positionEmitter, type Emitter, type Project, type Stem } from '../studio/project'
 import { AcousticScene, type CameraView } from '../viewport/AcousticScene'
 import { asDecibels, levelLabel, PeakBar, StereoScope } from './meters'
+import { MidiLearn } from './midi-learn'
 import { Timeline } from './timeline'
 import { dialDefinitions } from './controls/dial-definitions'
 import { FrameStats, frameLabel } from './frame-stats'
@@ -177,7 +178,10 @@ export function mountStudio(root: HTMLElement, restored?: RestoredSession, resto
     </div>
     <footer class="status-line">
       <span data-el="status" role="status"><i></i> Ready to play</span>
-      <span data-el="mode">Binaural stereo</span>
+      <div class="status-actions">
+        <button type="button" data-el="midi" aria-pressed="false" title="MIDI learn. Click a studio knob, then move a MIDI control. Right-click a knob to clear its mapping. Press Escape or click MIDI again to exit.">MIDI</button>
+        <span data-el="mode">Binaural stereo</span>
+      </div>
     </footer>
     <input data-el="file" type="file" accept="${AUDIO_ACCEPT}" multiple hidden>
     <section class="key-sheet" data-el="help" aria-label="Keyboard shortcuts" hidden>
@@ -219,6 +223,15 @@ export function mountStudio(root: HTMLElement, restored?: RestoredSession, resto
   const spectrum = new SpectrumAnalyser(element<HTMLCanvasElement>('spectrum'))
   const abort = new AbortController()
   const signal = abort.signal
+  const midiButton = element<HTMLButtonElement>('midi')
+  const midi = new MidiLearn({
+    onMessage: showToast,
+    onLearningChange: learning => midiButton.setAttribute('aria-pressed', String(learning)),
+  })
+  midiButton.addEventListener('click', () => {
+    midi.setLearning(!midi.learning)
+    if (midi.learning) void midi.start()
+  }, { signal })
   let toastTimer = 0
   let selectedSlot = 0
   let frame = 0
@@ -243,6 +256,12 @@ export function mountStudio(root: HTMLElement, restored?: RestoredSession, resto
     timeline.refresh()
     syncAudio(true)
   })
+  function createKnob(id: string, host: string, options: KnobOptions) {
+    const knob = new RotaryKnob(element(host), options)
+    midi.register(id, knob)
+    return knob
+  }
+
   const activeTrack = () => project.emitters.find(emitter => emitter.slot === selectedSlot)
   const trackKnobs = ([
     ['gain', 'GAIN', -48, 12, 0.1, 0, 'var(--accent)', ' dB'],
@@ -250,7 +269,7 @@ export function mountStudio(root: HTMLElement, restored?: RestoredSession, resto
     ['radius', 'RADIUS', 0.5, 8, 0.01, 2, 'var(--accent)', ' m'],
     ['doppler', 'DOPPLER', 0, 150, 1, 100, 'var(--accent)', '%'],
     ['reflect', 'REFLECT', 0, 100, 1, 100, 'var(--accent)', '%'],
-  ] as const).map(([key, label, min, max, step, initial, color, unit]) => [key, new RotaryKnob(element(key), {
+  ] as const).map(([key, label, min, max, step, initial, color, unit]) => [key, createKnob(`track.${key}`, key, {
     label, min, max, step, initial, color,
     display: value => `${value.toFixed(key === 'speed' || key === 'radius' ? 2 : key === 'gain' ? 1 : 0)}${unit}`,
     onChange: value => {
@@ -293,7 +312,7 @@ export function mountStudio(root: HTMLElement, restored?: RestoredSession, resto
     syncRoom()
     syncAudio(true)
   })
-  new RotaryKnob(element('tempo'), {
+  createKnob('bpm', 'tempo', {
     label: 'BPM', min: 60, max: 180, step: 1, initial: project.bpm, compact: true,
     onChange: value => {
       project.bpm = value
@@ -301,7 +320,7 @@ export function mountStudio(root: HTMLElement, restored?: RestoredSession, resto
       syncAudio(true)
     },
   })
-  const roomKnobs = (['width', 'height', 'depth'] as const).map(key => [key, new RotaryKnob(element(key), {
+  const roomKnobs = (['width', 'height', 'depth'] as const).map(key => [key, createKnob(`room.${key}`, key, {
     label: key[0].toUpperCase(), min: key === 'height' ? 2.5 : 4, max: key === 'height' ? 16 : 36,
     step: 0.5, initial: project.room[key], compact: true,
     display: value => value.toFixed(1),
@@ -348,7 +367,7 @@ export function mountStudio(root: HTMLElement, restored?: RestoredSession, resto
     bass: Math.round(clamp(Number(savedMaster.bass) || 0, -6, 12)),
     treble: Math.round(clamp(Number(savedMaster.treble) || 0, -6, 9)),
   }
-  const masterKnob = (key: keyof typeof master, label: string, min: number, max: number) => new RotaryKnob(element(`master-${key}`), {
+  const masterKnob = (key: keyof typeof master, label: string, min: number, max: number) => createKnob(`master.${key}`, `master-${key}`, {
     label, min, max, step: 1, initial: master[key], compact: true,
     display: value => `${value > 0 ? '+' : value < 0 ? '−' : ''}${Math.abs(value).toFixed(0)}`,
     onChange: value => {
@@ -380,17 +399,17 @@ export function mountStudio(root: HTMLElement, restored?: RestoredSession, resto
     syncTone()
   })
   const toneKnobs = {
-    beat: new RotaryKnob(element('tone-beat'), {
+    beat: createKnob('tone.beat', 'tone-beat', {
       label: 'BEAT', min: 0.5, max: 40, step: 0.1, initial: tone.difference, compact: true,
       display: value => value.toFixed(1),
       onChange: value => { tone.difference = value; syncTone() },
     }),
-    carrier: new RotaryKnob(element('tone-carrier'), {
+    carrier: createKnob('tone.carrier', 'tone-carrier', {
       label: 'CARRIER', min: 60, max: 1000, step: 1, initial: tone.carrier, compact: true,
       display: value => value.toFixed(0),
       onChange: value => { tone.carrier = value; syncTone() },
     }),
-    level: new RotaryKnob(element('tone-level'), {
+    level: createKnob('tone.level', 'tone-level', {
       label: 'LEVEL', min: -60, max: -12, step: 0.5, initial: Math.round(40 * Math.log10(tone.level)) / 2, compact: true,
       display: value => value.toFixed(1),
       onChange: value => { tone.level = 10 ** (value / 20); syncTone() },
@@ -887,10 +906,15 @@ export function mountStudio(root: HTMLElement, restored?: RestoredSession, resto
   }, { signal })
 
   window.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && midi.learning) {
+      midi.setLearning(false)
+      return
+    }
     if (event.defaultPrevented || event.repeat || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return
     const target = event.target instanceof HTMLElement ? event.target : null
     if (target?.closest('input, textarea, [contenteditable]')) return
     const key = event.key.toLowerCase()
+    if (target === midiButton && (key === ' ' || key === 'enter')) return
     if (key === 'escape') {
       if (!help.hidden) showHelp(false)
       else if (add.open) add.open = false
@@ -1081,6 +1105,7 @@ export function mountStudio(root: HTMLElement, restored?: RestoredSession, resto
   return () => {
     disposed = true
     abort.abort()
+    midi.dispose()
     clearTimeout(toastTimer)
     window.clearInterval(saveTimer)
     cancelAnimationFrame(frame)

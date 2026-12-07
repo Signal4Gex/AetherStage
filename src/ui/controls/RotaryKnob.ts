@@ -34,7 +34,7 @@ export class RotaryKnob {
   private defaultValue: number
   private editing = false
 
-  constructor(private readonly host: HTMLElement, private readonly options: KnobOptions) {
+  constructor(readonly host: HTMLElement, private readonly options: KnobOptions) {
     this.value = this.defaultValue = options.initial
     host.classList.add('knob')
     if (options.compact) host.classList.add('knob-compact')
@@ -111,6 +111,10 @@ export class RotaryKnob {
     this.arc.setAttribute('d', norm === 0 ? '' : `M ${point(0, 16)} A 16 16 0 ${norm > 2 / 3 ? 1 : 0} 1 ${point(norm, 16)}`)
     this.needle.setAttribute('d', `M ${point(norm, 5)} L ${point(norm, 9)}`)
   }
+
+  get range(): Readonly<Pick<KnobOptions, 'min' | 'max' | 'step'>> { return this.options }
+
+  setAndNotify(value: number) { this.apply(value) }
 
   resetTo(value: number) { this.defaultValue = value }
 
