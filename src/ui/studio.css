@@ -273,6 +273,17 @@ html, body, #app { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .status-line { display: flex; justify-content: space-between; align-items: center; padding: 0 12px; background: #191c16; color: var(--muted); font-size: var(--floor); }
 .status-line i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; background: #8b8b7d; }
 .status-line .running i { background: var(--accent); }
+.status-actions { display: flex; align-items: center; gap: 10px; }
+.status-actions button { min-height: 22px; padding-inline: 7px; }
+.knob.midi-learnable { position: relative; outline: 1px dashed color-mix(in srgb, var(--accent) 65%, transparent); outline-offset: -1px; cursor: crosshair; }
+.knob.midi-learnable :is(.dial, .knob-value) { cursor: inherit; }
+.knob.midi-armed { outline: 1px solid var(--accent); box-shadow: 0 0 7px var(--accent); }
+.knob.midi-learnable[data-midi-cc]::after {
+  position: absolute; z-index: 1; top: 0; right: 2px; transform: translateY(-55%);
+  content: attr(data-midi-cc); padding: 1px 3px; border: 1px solid var(--accent); border-radius: 3px;
+  background: var(--accent-fill); color: var(--accent-text); font: 600 var(--floor)/1 var(--sans);
+  white-space: nowrap; pointer-events: none;
+}
 .key-sheet, .toast { position: fixed; z-index: 20; padding: 14px; background: #1a211d; border: 1px solid #8b8c75; box-shadow: 0 5px 20px #000b; }
 .key-sheet { top: 82px; right: 18px; max-height: calc(100dvh - 100px); overflow: auto; }
 .key-sheet header { display: flex; justify-content: space-between; align-items: center; gap: 20px; margin-bottom: 10px; }
