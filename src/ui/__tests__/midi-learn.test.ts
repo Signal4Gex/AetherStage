@@ -232,6 +232,32 @@ describe('MidiLearn', () => {
     }
   })
 
+  it('retries MIDI access after a denial', async () => {
+    const access = new FakeAccess()
+    const requestAccess = vi.fn<() => Promise<FakeAccess>>()
+      .mockRejectedValueOnce(new Error('Permission denied')).mockResolvedValue(access)
+    const midi = new MidiLearn({ requestAccess, onMessage: vi.fn(), storage: fakeStorage() })
+    await midi.start()
+    await midi.start()
+    expect(requestAccess).toHaveBeenCalledTimes(2)
+  })
+
+  it('reconnects saved mappings when permission has already been granted', async () => {
+    vi.stubGlobal('navigator', { permissions: { query: async () => ({ state: 'granted' }) } })
+    try {
+      const { midi, input, requestAccess } = setup(fakeStorage('[{"channel":1,"cc":21,"knobId":"gain"}]'))
+      const knob = fakeKnob()
+      midi.register('gain', knob)
+      await midi.restoreConnection()
+      input.send(0xb0, 21, 127)
+      expect(requestAccess).toHaveBeenCalledOnce()
+      expect(knob.setAndNotify).toHaveBeenCalledExactlyOnceWith(12)
+      expect(midi.learning).toBe(false)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('clears a pending learn and ignores a MIDI connection that resolves after dispose', async () => {
     const access = new FakeAccess()
     const listen = vi.spyOn(access, 'addEventListener')

@@ -1098,6 +1098,7 @@ export function mountStudio(root: HTMLElement, restored?: RestoredSession, resto
   renderRack()
   syncTransport()
   syncTone()
+  void midi.restoreConnection()
   frame = requestAnimationFrame(draw)
   if (restored?.stems.length) void restoreStems(restored.stems)
   if (restoreFailed) showToast('The saved project could not be read, so the demo room was loaded instead.')

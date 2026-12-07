@@ -109,14 +109,28 @@ export class MidiLearn {
     this.options.onLearningChange?.(learning)
   }
 
-  async start() {
+  async restoreConnection() {
+    if (!this.mappings.size || this.abort.signal.aborted) return
+    try {
+      const permission = { name: 'midi' as PermissionName, sysex: false }
+      if ((await globalThis.navigator?.permissions?.query(permission))?.state === 'granted') await this.start(false)
+    } catch {
+      // A browser without a MIDI permission query can connect from the MIDI button.
+    }
+  }
+
+  async start(interactive = true) {
     if (this.abort.signal.aborted) return
-    const error = await (this.accessRequest ??= this.connect())
+    const request = this.accessRequest ??= this.connect()
+    const error = await request
     if (this.abort.signal.aborted) return
     if (error) {
-      this.setLearning(false)
-      this.options.onMessage(error)
-    } else if (!this.inputs.size) {
+      if (this.accessRequest === request) this.accessRequest = undefined
+      if (interactive) {
+        this.setLearning(false)
+        this.options.onMessage(error)
+      }
+    } else if (interactive && !this.inputs.size) {
       this.options.onMessage(NO_INPUTS)
     }
   }
