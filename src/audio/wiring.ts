@@ -14,6 +14,8 @@ export interface ProcessorOptions {
   reports?: SharedArrayBuffer
   automation?: OfflineAutomation
   clips?: Clip[]
+  /** Offline only: render first-order AmbiX (4 channels, ACN W, Y, Z, X; SN3D) instead of binaural stereo. */
+  ambisonic?: boolean
 }
 
 export type ToProcessor =
@@ -34,10 +36,11 @@ export async function loadProcessor(context: BaseAudioContext) {
 export function createProcessor(context: BaseAudioContext, processorOptions: ProcessorOptions) {
   const offline = processorOptions.automation !== undefined
   const wet = !offline || processorOptions.initial[Master.Convolution] === 1
+  const channels = offline && processorOptions.ambisonic ? 4 : 2
   return new AudioWorkletNode(context, 'aetherstage-spatial', {
     numberOfInputs: offline ? Number(wet) : CONVOLUTION_INPUT + 1,
     numberOfOutputs: wet ? 2 : 1,
-    outputChannelCount: wet ? [2, 2] : [2],
+    outputChannelCount: wet ? [channels, 2] : [channels],
     channelCount: 2,
     channelCountMode: 'clamped-max',
     channelInterpretation: 'speakers',

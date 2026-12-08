@@ -5,8 +5,8 @@ import { instrumentIds } from './synthesizers'
 import { MASK_BANDS } from './masking'
 
 export enum Master { Playing, Epoch, Bpm, Beats, Scale, Low, High, Wet, StartBeat, Loop, ToneLevel, ToneLeft, ToneRight, Output, Bass, Treble, Masking, Convolution, Size }
-export enum Voice { Kind, Gain, Ratio, Delay, Air, Itd, ShelfL, ShelfR, Notch, NotchDb, Peak, Doppler, Size }
-export enum Tap { Delay, GainL, GainR, Air, Low, High, Size }
+export enum Voice { Kind, Gain, Ratio, Delay, Air, Itd, ShelfL, ShelfR, Notch, NotchDb, Peak, Doppler, Azimuth, Elevation, Size }
+export enum Tap { Delay, GainL, GainR, Air, Low, High, Azimuth, Elevation, Size }
 export const TAP_COUNT = 6
 export const VOICE_STRIDE = Voice.Size + TAP_COUNT * Tap.Size
 export const CONTROL_SIZE = Master.Size + MAX_EMITTERS * VOICE_STRIDE
@@ -78,6 +78,9 @@ export function packScene(
     target[offset + Voice.Notch] = cues.notchHz
     target[offset + Voice.NotchDb] = cues.notchDb
     target[offset + Voice.Peak] = cues.peakHz
+    // Head-relative direction (right-positive azimuth) for the AmbiX render, which skips the binaural cues.
+    target[offset + Voice.Azimuth] = azimuth
+    target[offset + Voice.Elevation] = elevation
     const send = Math.sqrt(emitter.reflect ?? 1)
     const paths = traceReflections(motion.position, project.listener, project.room, material)
     for (let tap = 0; tap < TAP_COUNT; tap++) {
@@ -95,6 +98,8 @@ export function packScene(
       target[index + Tap.Air] = reflection.cutoff
       target[index + Tap.Low] = band[0] / Math.max(1e-6, reflection.gain) - 1
       target[index + Tap.High] = band[2] / Math.max(1e-6, reflection.gain) - 1
+      target[index + Tap.Azimuth] = arrival.azimuth
+      target[index + Tap.Elevation] = arrival.elevation
     }
     target[offset + Voice.Gain] *= 0.72
   }

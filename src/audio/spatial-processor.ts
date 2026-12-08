@@ -30,7 +30,7 @@ class SpatialProcessor extends AudioWorkletProcessor {
     super()
     const config = options!.processorOptions
     this.automation = config.automation
-    this.mixer = new SpatialMixer(sampleRate, !this.automation)
+    this.mixer = new SpatialMixer(sampleRate, !this.automation, this.automation !== undefined && config.ambisonic === true)
     this.control = config.initial
     if (config.controls) this.inputRing = new FloatRing(CONTROL_SIZE, config.controls)
     if (config.reports) this.reportRing = new FloatRing(REPORT_SIZE, config.reports)
@@ -61,7 +61,7 @@ class SpatialProcessor extends AudioWorkletProcessor {
       const timeline = this.automation
       const offset = Math.min(timeline.data.length / CONTROL_SIZE - 1, Math.floor(currentFrame / timeline.step)) * CONTROL_SIZE
       this.mixer.configure(timeline.data, offset, frames)
-      this.mixer.render(inputs, left, right, Math.max(0, timeline.contentFrames - currentFrame), true, outputs[1], inputs[0])
+      this.mixer.render(inputs, left, right, Math.max(0, timeline.contentFrames - currentFrame), true, outputs[1], inputs[0], channels)
     } else {
       const start = this.readClock ? performance.now() : 0
       this.inputRing?.latest(this.control)

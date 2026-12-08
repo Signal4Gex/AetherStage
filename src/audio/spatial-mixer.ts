@@ -3,6 +3,7 @@ import { FdnReverb } from './fdn-reverb'
 import { StereoTruePeak } from './true-peak'
 import { Loudness } from './loudness'
 import { MASK_BANDS, OctaveMeter } from './masking'
+import { foaGains } from './ambisonics'
 import { CONTROL_SIZE, CONVOLUTION_MODE_FADE, INACTIVE, Master, MIC, REPORT_ENDED, REPORT_TRUE_PEAK_L, REPORT_TRUE_PEAK_R, STEM, TAP_COUNT, Tap, Voice, VOICE_MASK_OFFSET, VOICE_METER_OFFSET, VOICE_PEAK_OFFSET, VOICE_STRIDE, distanceGain } from './parameters'
 import { Synthesizer } from './synthesizers'
 import { MAX_EMITTERS } from '../studio/project'
@@ -23,6 +24,14 @@ export interface Clip {
   mips?: Float32Array[]
   sideMips?: Float32Array[]
 }
+
+/**
+ * Diffuse reverb in the AmbiX render. The two decorrelated ear signals of the FDN / convolution return become W
+ * (equal power) and Y, scaled by 1/sqrt(3) so Y holds the SN3D diffuse-field share of one axis. X and Z get no
+ * reverb: the stereo return has no front/back or up/down information to give them.
+ */
+const DIFFUSE_W = Math.SQRT1_2
+const DIFFUSE_Y = Math.SQRT1_2 / Math.sqrt(3)
 
 /** Varispeed ratios where reading crossfades to the next coarser mipmap (over MIP_FADE) to stop treble aliasing. */
 const MIP_START = [1.3, 2.1]
@@ -64,6 +73,11 @@ class SpatialVoice {
   private readonly pinna = new Biquad()
   private readonly presence = new Biquad()
   private readonly tapStates = new Float64Array(TAP_COUNT * 9)
+  // AmbiX render only: target and smoothed [W, Y, Z, X] gains of the direct path, per-tap encoded gains, and scratch.
+  private readonly direction = new Float64Array(4)
+  private readonly steer = new Float64Array(4)
+  private readonly tapAmbi = new Float64Array(TAP_COUNT * 4)
+  private readonly scratch = new Float64Array(4)
   private readonly smooth: number
   private readonly filterSmooth: number
   private readonly lowBand: number
@@ -90,10 +104,17 @@ class SpatialVoice {
   left = 0
   right = 0
   wet = 0
+  /** AmbiX outputs (ACN W, Y, Z, X; SN3D), written instead of left/right when the voice is ambisonic. */
+  w = 0
+  y = 0
+  z = 0
+  x = 0
   power = 0
   peakLevel = 0
 
-  constructor(private readonly rate: number, slot: number, private readonly meters: boolean) {
+  constructor(
+    private readonly rate: number, slot: number, private readonly meters: boolean, private readonly ambisonic = false,
+  ) {
     this.source = new DelayLine(rate * 0.5)
     this.ear = new DelayLine(rate * 0.001)
     this.sideLine = new DelayLine(rate * 0.5)
@@ -138,6 +159,10 @@ class SpatialVoice {
     this.pinna.tune('peak', this.rate, this.notch, 3.5, this.notchDb)
     this.presence.tune('peak', this.rate, this.peak, 1.1, 2.5)
     if (fresh) this.delay = this.targetDelay
+    if (this.ambisonic) {
+      foaGains(data[offset + Voice.Azimuth], data[offset + Voice.Elevation], this.direction)
+      if (fresh) this.steer.set(this.direction)
+    }
 
     for (let j = 0; j < TAP_COUNT; j++) {
       const k = offset + Voice.Size + Tap.Size * j
@@ -151,6 +176,15 @@ class SpatialVoice {
       taps[i + 3] += slew * (air - taps[i + 3])
       taps[i + 4] += slew * (data[k + Tap.Low] - taps[i + 4])
       taps[i + 5] += slew * (data[k + Tap.High] - taps[i + 5])
+      if (this.ambisonic) {
+        // The ear gains split one reflection's pressure between the ears; their RMS is the mono pressure.
+        const gainL = data[k + Tap.GainL]
+        const gainR = data[k + Tap.GainR]
+        const mono = Math.sqrt(0.5 * (gainL * gainL + gainR * gainR))
+        const gains = foaGains(data[k + Tap.Azimuth], data[k + Tap.Elevation], this.scratch)
+        const a = this.tapAmbi
+        for (let c = 0; c < 4; c++) a[j * 4 + c] += slew * (mono * gains[c] - a[j * 4 + c])
+      }
     }
   }
 
@@ -172,8 +206,50 @@ class SpatialVoice {
     return fade * readMip(samples, clip.mips, frame, speed)
   }
 
+  /** Advances reflection tap `i` (an index into tapStates) one sample and returns its filtered echo. */
+  private echo(i: number) {
+    const taps = this.tapStates
+    const echo = this.source.read(taps[i])
+    const low = taps[i + 6] + this.lowBand * (echo - taps[i + 6])
+    const highBase = taps[i + 7] + this.highBand * (echo - taps[i + 7])
+    const shaped = echo + taps[i + 4] * low + taps[i + 5] * (echo - highBase)
+    const air = taps[i + 8] + taps[i + 3] * (shaped - taps[i + 8])
+    taps[i + 6] = low
+    taps[i + 7] = highBase
+    taps[i + 8] = air
+    return air
+  }
+
+  /** AmbiX path: the air-filtered direct sound and each tap are encoded by direction; no binaural cues. */
+  private tickAmbisonic(direct: number, spread: number) {
+    const mono = this.air.tick(direct)
+    const steer = this.steer
+    const target = this.direction
+    for (let c = 1; c < 4; c++) steer[c] += this.smooth * (target[c] - steer[c])
+    let w = mono
+    let y = mono * steer[1]
+    let z = mono * steer[2]
+    let x = mono * steer[3]
+    // A stereo song's side signal and a synth's width are left-minus-right differences, which is what Y carries.
+    if (this.kind === STEM) y += this.sideAir.tick(this.sideLine.readCubic(this.delay) * this.directGain)
+    y += spread * this.gain * this.directGain * 0.075
+    const gains = this.tapAmbi
+    for (let j = 0; j < TAP_COUNT; j++) {
+      const air = this.echo(j * 9)
+      w += air * gains[j * 4]
+      y += air * gains[j * 4 + 1]
+      z += air * gains[j * 4 + 2]
+      x += air * gains[j * 4 + 3]
+    }
+    this.w = w
+    this.y = y
+    this.z = z
+    this.x = x
+  }
+
   tick(playing: boolean, beat: number, loopBeats: number, mic: number, bpm: number) {
     this.left = this.right = this.wet = 0
+    this.w = this.y = this.z = this.x = 0
     if (this.kind === INACTIVE) return
     let sample = 0
     let spread = 0
@@ -200,6 +276,11 @@ class SpatialVoice {
     const velocity = Math.max(-1, Math.min(0.5, 1 - this.ratio + correction))
     this.delay = Math.max(0, Math.min(this.rate * 0.49, this.delay + velocity))
     const direct = this.source.readCubic(this.delay) * this.directGain
+    this.wet = sample * this.gain * (0.25 + 0.2 * this.directGain)
+    if (this.ambisonic) {
+      this.tickAmbisonic(direct, spread)
+      return
+    }
     this.ear.write(this.presence.tick(this.pinna.tick(this.air.tick(direct))))
     this.itd += this.smooth * (this.targetItd - this.itd)
     let left = this.shelfL.tick(this.ear.readCubic(Math.max(0, this.itd)))
@@ -215,20 +296,12 @@ class SpatialVoice {
 
     const taps = this.tapStates
     for (let i = 0; i < taps.length; i += 9) {
-      const echo = this.source.read(taps[i])
-      const low = taps[i + 6] + this.lowBand * (echo - taps[i + 6])
-      const highBase = taps[i + 7] + this.highBand * (echo - taps[i + 7])
-      const shaped = echo + taps[i + 4] * low + taps[i + 5] * (echo - highBase)
-      const air = taps[i + 8] + taps[i + 3] * (shaped - taps[i + 8])
-      taps[i + 6] = low
-      taps[i + 7] = highBase
-      taps[i + 8] = air
+      const air = this.echo(i)
       left += air * taps[i + 1]
       right += air * taps[i + 2]
     }
     this.left = left
     this.right = right
-    this.wet = sample * this.gain * (0.25 + 0.2 * this.directGain)
     if (this.meters) {
       this.power += 0.001 * (0.5 * (left * left + right * right) - this.power)
       this.peakLevel = Math.max(this.peakLevel, Math.abs(left), Math.abs(right))
@@ -248,8 +321,11 @@ class SpatialVoice {
     this.shelfL.reset()
     this.shelfR.reset()
     this.tapStates.fill(0)
+    this.tapAmbi.fill(0)
+    this.steer.set(this.direction)
     this.octaveMeter?.reset()
     this.left = this.right = this.wet = this.power = this.peakLevel = this.gain = this.itd = 0
+    this.w = this.y = this.z = this.x = 0
     this.ratio = 1
   }
 }
@@ -277,6 +353,9 @@ export class SpatialMixer {
   private readonly bassR = new Biquad()
   private readonly trebleL = new Biquad()
   private readonly trebleR = new Biquad()
+  /** Tone shelves for the four AmbiX channels; empty unless the mixer renders AmbiX. */
+  private readonly ambiBass: Biquad[]
+  private readonly ambiTreble: Biquad[]
   private bassDb = NaN
   private trebleDb = NaN
   private outputGain = 1
@@ -308,8 +387,15 @@ export class SpatialMixer {
   private count = 0
   beat = 0
 
-  constructor(private readonly rate: number, meters: boolean) {
-    this.voices = Array.from({ length: MAX_EMITTERS }, (_, i) => new SpatialVoice(rate, i, meters))
+  /**
+   * With `ambisonic`, render() writes first-order AmbiX (ACN W, Y, Z, X; SN3D) into its `ambi` channels instead of
+   * the binaural pair. That path has no binaural cues, no binaural-beat tone and no limiter: the exporter scales the
+   * finished file once so all four channels keep their ratios.
+   */
+  constructor(private readonly rate: number, meters: boolean, private readonly ambisonic = false) {
+    this.voices = Array.from({ length: MAX_EMITTERS }, (_, i) => new SpatialVoice(rate, i, meters, ambisonic))
+    this.ambiBass = ambisonic ? Array.from({ length: 4 }, () => new Biquad()) : []
+    this.ambiTreble = ambisonic ? Array.from({ length: 4 }, () => new Biquad()) : []
     this.active = this.voices.slice()
     this.reverb = new FdnReverb(rate)
     this.loudness = meters ? new Loudness(rate) : undefined
@@ -360,11 +446,13 @@ export class SpatialMixer {
       this.bassDb = bass
       this.bassL.tune('lowshelf', this.rate, 105, Math.SQRT1_2, bass)
       this.bassR.tune('lowshelf', this.rate, 105, Math.SQRT1_2, bass)
+      for (const shelf of this.ambiBass) shelf.tune('lowshelf', this.rate, 105, Math.SQRT1_2, bass)
     }
     if (treble !== this.trebleDb) {
       this.trebleDb = treble
       this.trebleL.tune('highshelf', this.rate, 7_500, Math.SQRT1_2, treble)
       this.trebleR.tune('highshelf', this.rate, 7_500, Math.SQRT1_2, treble)
+      for (const shelf of this.ambiTreble) shelf.tune('highshelf', this.rate, 7_500, Math.SQRT1_2, treble)
     }
     this.stepL = Math.min(0.495, data[offset + Master.ToneLeft] / this.rate)
     this.stepR = Math.min(0.495, data[offset + Master.ToneRight] / this.rate)
@@ -408,8 +496,9 @@ export class SpatialMixer {
 
   render(
     inputs: Inputs, left: Float32Array, right: Float32Array, contentFrames = left.length, includeTail = false,
-    send?: readonly Float32Array[], wetReturn?: readonly Float32Array[],
+    send?: readonly Float32Array[], wetReturn?: readonly Float32Array[], ambi?: readonly Float32Array[],
   ) {
+    const encode = this.ambisonic && ambi !== undefined && ambi.length >= 4
     const sendL = send?.[0]
     const sendR = send?.[1]
     const returnL = wetReturn?.[0]
@@ -423,6 +512,7 @@ export class SpatialMixer {
       const playing = this.playing && this.beat < this.finishBeat && frame < contentFrames
       if (this.masterGain < 1e-6 && !playing && !includeTail) {
         left[frame] = right[frame] = 0
+        if (encode) ambi[0][frame] = ambi[1][frame] = ambi[2][frame] = ambi[3][frame] = 0
         if (sendL && sendR) sendL[frame] = sendR[frame] = 0
         this.lookL[this.lookIndex] = this.lookR[this.lookIndex] = 0
         this.lookIndex = (this.lookIndex + 1) % this.lookL.length
@@ -438,6 +528,10 @@ export class SpatialMixer {
         this.phaseR = (this.phaseR + this.stepR) % 1
       }
       let wet = 0
+      let aw = 0
+      let ay = 0
+      let az = 0
+      let ax = 0
       const loopBeat = this.beat % this.loopBeats
       const bpm = this.bpmStep * 60 * this.rate
       for (let i = 0; i < this.count; i++) {
@@ -452,6 +546,10 @@ export class SpatialMixer {
         if (this.masking && playing && voice.audible) voice.octaveMeter?.tick(voice.left, voice.right)
         l += voice.left
         r += voice.right
+        aw += voice.w
+        ay += voice.y
+        az += voice.z
+        ax += voice.x
         wet += voice.wet
       }
       if (playing) {
@@ -468,6 +566,17 @@ export class SpatialMixer {
       l = (l + this.wet * wetL) * this.masterGain
       r = (r + this.wet * wetR) * this.masterGain
       this.outputGain += this.fadeCoefficient * (this.outputTarget - this.outputGain)
+      if (encode) {
+        const gain = this.masterGain * this.outputGain
+        const diffuse = gain * this.wet
+        const w = gain * aw + diffuse * DIFFUSE_W * (wetL + wetR)
+        const y = gain * ay + diffuse * DIFFUSE_Y * (wetL - wetR)
+        ambi[0][frame] = this.ambiTreble[0].tick(this.ambiBass[0].tick(w))
+        ambi[1][frame] = this.ambiTreble[1].tick(this.ambiBass[1].tick(y))
+        ambi[2][frame] = this.ambiTreble[2].tick(this.ambiBass[2].tick(gain * az))
+        ambi[3][frame] = this.ambiTreble[3].tick(this.ambiBass[3].tick(gain * ax))
+        continue
+      }
       l = this.trebleL.tick(this.bassL.tick(l)) * this.outputGain
       r = this.trebleR.tick(this.bassR.tick(r)) * this.outputGain
       const peak = Math.max(Math.abs(l), Math.abs(r))

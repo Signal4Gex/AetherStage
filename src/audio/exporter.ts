@@ -1,9 +1,11 @@
 import { normalizedSample } from './dsp'
+import { encodeWav24Multi } from './ambisonics'
 import { ConvolutionReturn, requestRoomImpulse } from './convolution'
 import { toClip } from './engine'
 import { CONTROL_SIZE, packScene } from './parameters'
 import type { Mp3Reply, Mp3Request } from './mp3.worker'
 import { roomImpulseRequest } from './room-impulse'
+import { LIMIT_CEILING } from './spatial-mixer'
 import { createProcessor, loadProcessor } from './wiring'
 import { decayProfile, type Project } from '../studio/project'
 
@@ -46,10 +48,10 @@ export function encodeWav24(left: Float32Array, right: Float32Array, rate = EXPO
   return bytes
 }
 
-export type ExportFormat = 'wav' | 'mp3'
+export type ExportFormat = 'wav' | 'mp3' | 'ambix'
 
 /** Renders the arrangement and its reverb tail offline; progress runs from 0 to 1 over the render. */
-async function renderMix(project: Project, progress: (fraction: number) => void) {
+async function renderMix(project: Project, progress: (fraction: number) => void, ambisonic = false) {
   const snapshot: Project = {
     ...project, playing: true, startBeat: 0, listener: { ...project.listener }, room: { ...project.room },
     emitters: project.emitters.map(emitter => ({ ...emitter, center: { ...emitter.center }, source: { ...emitter.source } })),
@@ -63,7 +65,9 @@ async function renderMix(project: Project, progress: (fraction: number) => void)
     ? impulse.left.length + Math.round(0.002 * EXPORT_RATE)
     : Math.round(EXPORT_RATE * Math.min(5, Math.max(0.7, decay.low, decay.high)))
   const total = contentFrames + tailFrames
-  const context = new OfflineAudioContext(2, total, EXPORT_RATE)
+  const context = new OfflineAudioContext(ambisonic ? 4 : 2, total, EXPORT_RATE)
+  // AmbiX channels are components, not speakers: pass them straight through.
+  context.destination.channelInterpretation = 'discrete'
   const step = 128 * 12
   const blocks = Math.ceil(contentFrames / step)
   const data = new Float32Array(blocks * CONTROL_SIZE)
@@ -80,7 +84,7 @@ async function renderMix(project: Project, progress: (fraction: number) => void)
   }
   progress(0.14)
   const clips = snapshot.emitters.flatMap(emitter => emitter.source.kind === 'stem' ? [toClip(emitter.slot, emitter.source.stem)] : [])
-  const node = createProcessor(context, { initial: data.slice(0, CONTROL_SIZE), automation: { data, step, contentFrames }, clips })
+  const node = createProcessor(context, { initial: data.slice(0, CONTROL_SIZE), automation: { data, step, contentFrames }, clips, ambisonic })
   let convolution: ConvolutionReturn | undefined
   try {
     if (impulse) {
@@ -114,6 +118,34 @@ export async function bounceWav(project: Project, progress: (fraction: number) =
   const bytes = encodeWav24(buffer.getChannelData(0), buffer.getChannelData(1))
   progress(1)
   return new Blob([bytes], { type: 'audio/wav' })
+}
+
+/**
+ * Scales all channels by one gain so the loudest sample sits at the ceiling (never boosts), keeping AmbiX
+ * component ratios, and so the spatial image, intact. Returns the gain applied.
+ */
+export function limitLinked(channels: readonly Float32Array[], ceiling: number) {
+  let peak = 0
+  for (const channel of channels) {
+    for (let i = 0; i < channel.length; i++) peak = Math.max(peak, Math.abs(channel[i]))
+  }
+  const gain = peak > ceiling ? ceiling / peak : 1
+  if (gain < 1) for (const channel of channels) for (let i = 0; i < channel.length; i++) channel[i] *= gain
+  return gain
+}
+
+/**
+ * Bounces first-order AmbiX (ACN W, Y, Z, X; SN3D) as 4-channel 24-bit / 48 kHz WAV for 360° video and
+ * head-tracked players. Directions are relative to the listener's head, as in the binaural mix.
+ */
+export async function bounceAmbix(project: Project, progress: (fraction: number) => void) {
+  const buffer = await renderMix(project, fraction => progress(fraction * 0.94), true)
+  await new Promise<void>(resolve => setTimeout(resolve, 0))
+  const channels = [0, 1, 2, 3].map(channel => buffer.getChannelData(channel))
+  limitLinked(channels, LIMIT_CEILING)
+  const bytes = encodeWav24Multi(channels, EXPORT_RATE)
+  progress(1)
+  return new Blob([bytes as BlobPart], { type: 'audio/wav' })
 }
 
 /** Bounces the mix to a 320 kbps stereo MP3, encoding in a worker. */
