@@ -67,9 +67,11 @@ export function generateRoomImpulse({ room, listener, material, decay, rate }: R
   const left = new Float32Array(frames)
   const right = new Float32Array(frames)
   const surface = materials[material]
-  // One room response serves the whole wet bus. Each emitter retains its own moving direct path and short taps.
+  // One room response serves the whole wet bus. Each emitter already renders its own first-order
+  // reflections from its true position, so the shared response starts at second order to avoid
+  // doubling them from the wrong direction.
   const reference = { x: 0, y: room.height / 2, z: 0 }
-  const paths = traceReflections(reference, listener, room, surface, 3)
+  const paths = traceReflections(reference, listener, room, surface, 3).filter(path => path.walls.length >= 2)
   const air = new Biquad()
   const lowStep = smoothing(1 / (2 * Math.PI * 250), rate)
   const highStep = smoothing(1 / (2 * Math.PI * 4_000), rate)

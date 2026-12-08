@@ -9,12 +9,15 @@ import { Master, packScene } from '../parameters'
 const rate = 48_000
 
 describe('generated convolution response', () => {
-  it('places the first binaural reflection at the image-source distance and ear delays', () => {
+  it('places the first higher-order reflection at the image-source distance and ear delays', () => {
     const project = createDemo()
     project.listener.x = 6
     project.listener.y = 2
     const { room, listener, material } = project
-    const paths = traceReflections({ x: 0, y: room.height / 2, z: 0 }, listener, room, materials[material], 3)
+    const all = traceReflections({ x: 0, y: room.height / 2, z: 0 }, listener, room, materials[material], 3)
+    // Emitters render their own first-order taps, so the shared response must not repeat them.
+    const paths = all.filter(path => path.walls.length >= 2)
+    expect(paths.length).toBeLessThan(all.length)
     const first = paths.reduce((found, path) => path.distance < found.distance ? path : found)
     const direction = headRelative(first.hits[first.hits.length - 1], listener)
     const { itd } = binaural(direction.azimuth, direction.elevation)
