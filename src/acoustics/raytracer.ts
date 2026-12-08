@@ -74,7 +74,7 @@ function wallHit(start: Vec3, image: Vec3, plane: Plane, bounds: ReturnType<type
   return hit
 }
 
-export function traceReflections(source: Vec3, listener: Vec3, room: Room, material: SurfaceMaterial, order: 1 | 2 = 1): Reflection[] {
+export function traceReflections(source: Vec3, listener: Vec3, room: Room, material: SurfaceMaterial, order: 1 | 2 | 3 = 1): Reflection[] {
   const bounds = roomBounds(room)
   const planes = axes.flatMap((axis, i): Plane[] => [
     { wall: wallNames[2 * i], axis, coordinate: bounds.min[axis] },
@@ -99,17 +99,31 @@ export function traceReflections(source: Vec3, listener: Vec3, room: Room, mater
     const hit = wallHit(listener, image, first, bounds)
     if (hit) add([first.wall], [hit], distanceBetween(listener, image))
   }
-  if (order === 2) {
+  if (order >= 2) {
     for (const first of planes) {
       const firstImage = mirror(source, first)
       for (const second of planes) {
         if (first === second) continue
         const secondImage = mirror(firstImage, second)
         const lastHit = wallHit(listener, secondImage, second, bounds)
-        if (!lastHit) continue
-        const firstHit = wallHit(lastHit, firstImage, first, bounds)
-        if (!firstHit || distanceBetween(firstHit, lastHit) < epsilon) continue
-        add([first.wall, second.wall], [firstHit, lastHit], distanceBetween(listener, secondImage))
+        if (lastHit) {
+          const firstHit = wallHit(lastHit, firstImage, first, bounds)
+          if (firstHit && distanceBetween(firstHit, lastHit) >= epsilon) {
+            add([first.wall, second.wall], [firstHit, lastHit], distanceBetween(listener, secondImage))
+          }
+        }
+        if (order !== 3) continue
+        for (const third of planes) {
+          if (second === third) continue
+          const thirdImage = mirror(secondImage, third)
+          const end = wallHit(listener, thirdImage, third, bounds)
+          if (!end) continue
+          const middle = wallHit(end, secondImage, second, bounds)
+          if (!middle || distanceBetween(middle, end) < epsilon) continue
+          const start = wallHit(middle, firstImage, first, bounds)
+          if (!start || distanceBetween(start, middle) < epsilon) continue
+          add([first.wall, second.wall, third.wall], [start, middle, end], distanceBetween(listener, thirdImage))
+        }
       }
     }
   }

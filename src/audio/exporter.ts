@@ -1,7 +1,9 @@
 import { normalizedSample } from './dsp'
+import { ConvolutionReturn, requestRoomImpulse } from './convolution'
 import { toClip } from './engine'
 import { CONTROL_SIZE, packScene } from './parameters'
 import type { Mp3Reply, Mp3Request } from './mp3.worker'
+import { roomImpulseRequest } from './room-impulse'
 import { createProcessor, loadProcessor } from './wiring'
 import { decayProfile, type Project } from '../studio/project'
 
@@ -56,17 +58,21 @@ async function renderMix(project: Project, progress: (fraction: number) => void)
   const seconds = snapshot.bars * 4 * 60 / snapshot.bpm
   const contentFrames = Math.round(seconds * EXPORT_RATE)
   const decay = decayProfile(snapshot)
-  const tailFrames = Math.round(EXPORT_RATE * Math.min(5, Math.max(0.7, decay.low, decay.high)))
+  const impulse = snapshot.reverb === 'conv' ? await requestRoomImpulse(roomImpulseRequest(snapshot, EXPORT_RATE)) : undefined
+  const tailFrames = impulse
+    ? impulse.left.length + Math.round(0.002 * EXPORT_RATE)
+    : Math.round(EXPORT_RATE * Math.min(5, Math.max(0.7, decay.low, decay.high)))
   const total = contentFrames + tailFrames
   const context = new OfflineAudioContext(2, total, EXPORT_RATE)
   const step = 128 * 12
   const blocks = Math.ceil(contentFrames / step)
   const data = new Float32Array(blocks * CONTROL_SIZE)
+  const options = { offline: true }
   await loadProcessor(context)
   // Yield during long choreography compilation so the transport and progress stay interactive.
   for (let i = 0; i < blocks; i++) {
     const seconds = i * step / EXPORT_RATE
-    packScene(data.subarray(i * CONTROL_SIZE, (i + 1) * CONTROL_SIZE), snapshot, seconds * snapshot.bpm / 60, undefined, true)
+    packScene(data.subarray(i * CONTROL_SIZE, (i + 1) * CONTROL_SIZE), snapshot, seconds * snapshot.bpm / 60, undefined, options)
     if ((i + 1) % 160 === 0) {
       progress(0.13 * (i + 1) / blocks)
       await new Promise<void>(resolve => setTimeout(resolve, 0))
@@ -75,22 +81,28 @@ async function renderMix(project: Project, progress: (fraction: number) => void)
   progress(0.14)
   const clips = snapshot.emitters.flatMap(emitter => emitter.source.kind === 'stem' ? [toClip(emitter.slot, emitter.source.stem)] : [])
   const node = createProcessor(context, { initial: data.slice(0, CONTROL_SIZE), automation: { data, step, contentFrames }, clips })
-  node.connect(context.destination)
-  let renderError: ((reason: unknown) => void) | undefined
-  const failed = new Promise<never>((_, reject) => { renderError = reject })
-  node.onprocessorerror = () => renderError?.(new Error('The spatial processor could not complete the offline bounce.'))
-  for (let i = 1; i < 10; i++) {
-    const time = Math.floor(total * i / (10 * 128)) * 128 / EXPORT_RATE
-    void context.suspend(time).then(() => {
-      progress(0.14 + i * 0.086)
-      return context.resume()
-    }).catch(error => renderError?.(error))
-  }
+  let convolution: ConvolutionReturn | undefined
   try {
+    if (impulse) {
+      convolution = new ConvolutionReturn(context, node, 0)
+      convolution.install(impulse)
+    }
+    node.connect(context.destination)
+    let renderError: ((reason: unknown) => void) | undefined
+    const failed = new Promise<never>((_, reject) => { renderError = reject })
+    node.onprocessorerror = () => renderError?.(new Error('The spatial processor could not complete the offline bounce.'))
+    for (let i = 1; i < 10; i++) {
+      const time = Math.floor(total * i / (10 * 128)) * 128 / EXPORT_RATE
+      void context.suspend(time).then(() => {
+        progress(0.14 + i * 0.086)
+        return context.resume()
+      }).catch(error => renderError?.(error))
+    }
     const buffer = await Promise.race([context.startRendering(), failed])
     progress(1)
     return buffer
   } finally {
+    convolution?.dispose()
     node.port.close()
   }
 }

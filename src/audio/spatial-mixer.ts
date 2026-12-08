@@ -2,7 +2,8 @@ import { Biquad, cubic, DelayLine, smoothing } from './dsp'
 import { FdnReverb } from './fdn-reverb'
 import { StereoTruePeak } from './true-peak'
 import { Loudness } from './loudness'
-import { CONTROL_SIZE, INACTIVE, Master, MIC, REPORT_ENDED, REPORT_TRUE_PEAK_L, REPORT_TRUE_PEAK_R, STEM, TAP_COUNT, Tap, Voice, VOICE_METER_OFFSET, VOICE_PEAK_OFFSET, VOICE_STRIDE, distanceGain } from './parameters'
+import { MASK_BANDS, OctaveMeter } from './masking'
+import { CONTROL_SIZE, CONVOLUTION_MODE_FADE, INACTIVE, Master, MIC, REPORT_ENDED, REPORT_TRUE_PEAK_L, REPORT_TRUE_PEAK_R, STEM, TAP_COUNT, Tap, Voice, VOICE_MASK_OFFSET, VOICE_METER_OFFSET, VOICE_PEAK_OFFSET, VOICE_STRIDE, distanceGain } from './parameters'
 import { Synthesizer } from './synthesizers'
 import { MAX_EMITTERS } from '../studio/project'
 
@@ -75,6 +76,7 @@ class SpatialVoice {
   private itd = 0
   private gain = 0
   private targetGain = 0
+  readonly octaveMeter?: OctaveMeter
   private directGain = 0
   private targetItd = 0
   private cutoff = 18_000
@@ -100,7 +102,10 @@ class SpatialVoice {
     this.filterSmooth = smoothing(0.035, rate)
     this.lowBand = smoothing(1 / (2 * Math.PI * 250), rate)
     this.highBand = smoothing(1 / (2 * Math.PI * 4_000), rate)
+    this.octaveMeter = meters ? new OctaveMeter(rate) : undefined
   }
+
+  get audible() { return this.kind !== INACTIVE && this.targetGain > 0 }
 
   configure(data: Float32Array, offset: number, frames: number) {
     const kind = data[offset + Voice.Kind]
@@ -108,6 +113,7 @@ class SpatialVoice {
     if (fresh) this.reset()
     this.kind = kind
     if (kind === INACTIVE) return
+    if (this.targetGain > 0 && data[offset + Voice.Gain] === 0) this.octaveMeter?.reset()
     this.targetGain = data[offset + Voice.Gain]
     this.targetRatio = data[offset + Voice.Ratio]
     const distanceDelay = data[offset + Voice.Delay] * this.rate
@@ -242,6 +248,7 @@ class SpatialVoice {
     this.shelfL.reset()
     this.shelfR.reset()
     this.tapStates.fill(0)
+    this.octaveMeter?.reset()
     this.left = this.right = this.wet = this.power = this.peakLevel = this.gain = this.itd = 0
     this.ratio = 1
   }
@@ -287,6 +294,7 @@ export class SpatialMixer {
   private loop = true
   private finishBeat = Infinity
   private playing = false
+  private masking = false
   private epoch = -1
   // Tempo glides over ~30 ms so dragging the BPM knob bends pitch smoothly instead of in block-sized steps.
   private bpmTarget = 0
@@ -294,6 +302,9 @@ export class SpatialMixer {
   private masterGain = 0
   private wet = 0
   private targetWet = 0
+  private convolutionMix = 0
+  private convolutionTarget = 0
+  private readonly convolutionStep: number
   private count = 0
   beat = 0
 
@@ -304,6 +315,7 @@ export class SpatialMixer {
     this.loudness = meters ? new Loudness(rate) : undefined
     this.truePeak = meters ? new StereoTruePeak() : undefined
     this.fadeCoefficient = smoothing(0.012, rate)
+    this.convolutionStep = 1 / Math.round(CONVOLUTION_MODE_FADE * rate)
     this.release = smoothing(0.25, rate)
     this.tempoSlew = smoothing(0.03, rate)
     this.attack = smoothing(0.0004, rate)
@@ -360,6 +372,11 @@ export class SpatialMixer {
       this.phaseL = this.phaseR = this.toneGain = 0
     }
     this.playing = data[offset + Master.Playing] === 1
+    const masking = this.playing && data[offset + Master.Masking] === 1
+    if (this.masking && !masking) {
+      for (let i = 0; i < this.voices.length; i++) this.voices[i].octaveMeter?.reset()
+    }
+    this.masking = masking
     this.bpm = data[offset + Master.Bpm]
     this.bpmTarget = this.bpm / (60 * this.rate)
     if (reset || this.bpmStep === 0) this.bpmStep = this.bpmTarget
@@ -371,7 +388,13 @@ export class SpatialMixer {
     this.loop = loop
     this.loopBeats = length
     this.targetWet = data[offset + Master.Wet]
-    this.reverb.configure(data[offset + Master.Scale], data[offset + Master.Low], data[offset + Master.High])
+    const convolution = data[offset + Master.Convolution]
+    if (this.convolutionMix === 1 && this.convolutionTarget === 1 && convolution === 0) this.reverb.reset()
+    if (reset) this.convolutionMix = convolution
+    this.convolutionTarget = convolution
+    if (convolution === 0 || this.convolutionMix < 1) {
+      this.reverb.configure(data[offset + Master.Scale], data[offset + Master.Low], data[offset + Master.High])
+    }
     this.count = 0
     for (let i = 0; i < this.voices.length; i++) {
       const voice = this.voices[i]
@@ -383,11 +406,24 @@ export class SpatialMixer {
     }
   }
 
-  render(inputs: Inputs, left: Float32Array, right: Float32Array, contentFrames = left.length, includeTail = false) {
+  render(
+    inputs: Inputs, left: Float32Array, right: Float32Array, contentFrames = left.length, includeTail = false,
+    send?: readonly Float32Array[], wetReturn?: readonly Float32Array[],
+  ) {
+    const sendL = send?.[0]
+    const sendR = send?.[1]
+    const returnL = wetReturn?.[0]
+    const returnR = wetReturn?.[1] ?? returnL
     for (let frame = 0; frame < left.length; frame++) {
+      if (this.convolutionMix !== this.convolutionTarget) {
+        this.convolutionMix = this.convolutionTarget === 1
+          ? Math.min(1, this.convolutionMix + this.convolutionStep)
+          : Math.max(0, this.convolutionMix - this.convolutionStep)
+      }
       const playing = this.playing && this.beat < this.finishBeat && frame < contentFrames
       if (this.masterGain < 1e-6 && !playing && !includeTail) {
         left[frame] = right[frame] = 0
+        if (sendL && sendR) sendL[frame] = sendR[frame] = 0
         this.lookL[this.lookIndex] = this.lookR[this.lookIndex] = 0
         this.lookIndex = (this.lookIndex + 1) % this.lookL.length
         continue
@@ -406,8 +442,14 @@ export class SpatialMixer {
       const bpm = this.bpmStep * 60 * this.rate
       for (let i = 0; i < this.count; i++) {
         const voice = this.active[i]
-        const mic = voice.kind === MIC ? inputs[this.slots[i]]?.[0]?.[frame] ?? 0 : 0
+        let mic = 0
+        if (voice.kind === MIC) {
+          const channels = inputs[this.slots[i]]
+          mic = channels?.[0]?.[frame] ?? 0
+          if (channels?.[1]) mic = 0.5 * (mic + channels[1][frame])
+        }
         voice.tick(playing, loopBeat, this.loopBeats, mic, bpm)
+        if (this.masking && playing && voice.audible) voice.octaveMeter?.tick(voice.left, voice.right)
         l += voice.left
         r += voice.right
         wet += voice.wet
@@ -416,11 +458,15 @@ export class SpatialMixer {
         this.bpmStep += this.tempoSlew * (this.bpmTarget - this.bpmStep)
         this.beat = Math.min(this.finishBeat, this.beat + this.bpmStep)
       }
-      this.reverb.tick(wet)
+      if (sendL && sendR) sendL[frame] = sendR[frame] = this.convolutionMix > 0 ? wet : 0
+      const fdn = 1 - this.convolutionMix
+      if (fdn > 0) this.reverb.tick(wet)
+      const wetL = fdn * this.reverb.left + this.convolutionMix * (returnL?.[frame] ?? 0)
+      const wetR = fdn * this.reverb.right + this.convolutionMix * (returnR?.[frame] ?? 0)
       this.wet += this.fadeCoefficient * (this.targetWet - this.wet)
       this.masterGain += this.fadeCoefficient * (Number(playing || includeTail) - this.masterGain)
-      l = (l + this.wet * this.reverb.left) * this.masterGain
-      r = (r + this.wet * this.reverb.right) * this.masterGain
+      l = (l + this.wet * wetL) * this.masterGain
+      r = (r + this.wet * wetR) * this.masterGain
       this.outputGain += this.fadeCoefficient * (this.outputTarget - this.outputGain)
       l = this.trebleL.tick(this.bassL.tick(l)) * this.outputGain
       r = this.trebleR.tick(this.bassR.tick(r)) * this.outputGain
@@ -459,11 +505,13 @@ export class SpatialMixer {
       data[REPORT_TRUE_PEAK_R] = this.truePeak.right.peak
       this.truePeak.left.peak = this.truePeak.right.peak = 0
     }
+    data.fill(0, VOICE_MASK_OFFSET)
     for (let i = 0; i < this.voices.length; i++) {
       const voice = this.voices[i]
       data[VOICE_METER_OFFSET + i] = Math.sqrt(voice.power)
       data[VOICE_PEAK_OFFSET + i] = voice.peakLevel
       voice.peakLevel = 0
+      if (this.masking && voice.audible && voice.octaveMeter) data.set(voice.octaveMeter.power, VOICE_MASK_OFFSET + i * MASK_BANDS)
     }
   }
 }
